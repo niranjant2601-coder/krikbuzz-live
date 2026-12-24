@@ -1,0 +1,198 @@
+import React, { useEffect, useState } from 'react';
+import { AlertCircle, Loader2, X } from 'lucide-react';
+import { useAuth } from '../hooks/useAuth.js';
+
+interface AuthModalProps {
+  isOpen: boolean;
+  initialMode: 'login' | 'signup';
+  onClose: () => void;
+}
+
+export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
+  const { login, signup } = useAuth();
+  const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    setMode(initialMode);
+    setError(null);
+  }, [initialMode, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
+  if (!isOpen) return null;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSubmitting(true);
+    try {
+      if (mode === 'login') {
+        await login(email.trim(), password);
+      } else {
+        await signup(name.trim(), email.trim(), password);
+      }
+      setName('');
+      setEmail('');
+      setPassword('');
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Authentication failed. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="auth-modal-title"
+      onClick={onClose}
+    >
+      <div
+        className="glass-card relative w-full max-w-md rounded-2xl p-6 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          className="absolute right-4 top-4 rounded-lg p-1.5 text-slate-400 transition hover:bg-navy-800 hover:text-white"
+          aria-label="Close dialog"
+        >
+          <X className="h-5 w-5" />
+        </button>
+
+        <h2 id="auth-modal-title" className="text-xl font-bold text-white">
+          {mode === 'login' ? 'Sign in to Krikbuzz Live' : 'Create your fan account'}
+        </h2>
+        <p className="mt-1 text-sm text-slate-400">
+          {mode === 'login'
+            ? 'Predict upcoming overs, climb the leaderboard, and join live fan chat.'
+            : 'Public registration creates a fan account with instant access to predictions and chat.'}
+        </p>
+
+        <div className="mt-5 grid grid-cols-2 rounded-xl bg-navy-950 p-1" role="tablist" aria-label="Authentication mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'login'}
+            onClick={() => {
+              setMode('login');
+              setError(null);
+            }}
+            className={`rounded-lg py-2 text-xs font-semibold transition ${
+              mode === 'login'
+                ? 'bg-emerald-500 text-navy-950'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Sign in
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'signup'}
+            onClick={() => {
+              setMode('signup');
+              setError(null);
+            }}
+            className={`rounded-lg py-2 text-xs font-semibold transition ${
+              mode === 'signup'
+                ? 'bg-emerald-500 text-navy-950'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Create account
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+          {mode === 'signup' && (
+            <div>
+              <label htmlFor="auth-name" className="mb-1 block text-xs font-semibold text-slate-300">
+                Display name
+              </label>
+              <input
+                id="auth-name"
+                type="text"
+                required
+                minLength={2}
+                maxLength={60}
+                autoComplete="name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Viraj Patel"
+                className="w-full rounded-xl border border-slate-700 bg-navy-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 transition focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+          )}
+
+          <div>
+            <label htmlFor="auth-email" className="mb-1 block text-xs font-semibold text-slate-300">
+              Email address
+            </label>
+            <input
+              id="auth-email"
+              type="email"
+              required
+              autoComplete="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@example.com"
+              className="w-full rounded-xl border border-slate-700 bg-navy-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 transition focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="auth-password" className="mb-1 block text-xs font-semibold text-slate-300">
+              Password
+            </label>
+            <input
+              id="auth-password"
+              type="password"
+              required
+              minLength={mode === 'signup' ? 8 : 1}
+              autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={mode === 'signup' ? 'Minimum 8 characters' : 'Enter your password'}
+              className="w-full rounded-xl border border-slate-700 bg-navy-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 transition focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+
+          {error && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" aria-hidden="true" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-navy-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+            <span>{mode === 'login' ? 'Sign in' : 'Create fan account'}</span>
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,57 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Builds
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Environment & Secrets
+.env
+.env.txt
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+server/.env
+client/.env
+*.env
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+
+# Database backups & credential archives
+backups/
+*.dump
+*.bak
+*.archive
+*.zip
+*.tar.gz
+
+# Logs & temporary files
+logs/
+*.log
+*.tmp
+*.temp
+tmp/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Test artifacts
+playwright-report/
+test-results/
+.cache/

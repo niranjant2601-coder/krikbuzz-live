@@ -1,0 +1,53 @@
+{
+  "name": "krikbuzz-live",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Krikbuzz Live - Real-time cricket match centre with AI (AccioJob India AI Open Round 2)",
+  "workspaces": [
+    "shared",
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "build:shared": "npm run build --workspace=@krikbuzz/shared",
+    "build:server": "npm run build --workspace=@krikbuzz/server",
+    "build:client": "npm run build --workspace=@krikbuzz/client",
+    "build": "npm run build:shared && npm run build:server && npm run build:client",
+    "dev:server": "npm run dev --workspace=@krikbuzz/server",
+    "dev:client": "npm run dev --workspace=@krikbuzz/client",
+    "dev": "npm run build:shared && concurrently -k -n server,client -c green,cyan \"npm run dev:server\" \"npm run dev:client\"",
+    "start": "npm run start --workspace=@krikbuzz/server",
+    "seed:admin": "npm run seed:admin --workspace=@krikbuzz/server",
+    "seed:demo": "npm run seed:demo --workspace=@krikbuzz/server",
+    "typecheck": "npm run build:shared && npm run typecheck --workspace=@krikbuzz/server && npm run typecheck --workspace=@krikbuzz/client",
+    "lint": "eslint shared/src server/src client/src tests --ext .ts,.tsx",
+    "test": "npm run build:shared && vitest run",
+    "test:watch": "npm run build:shared && vitest",
+    "test:unit": "npm run build:shared && vitest run tests/unit",
+    "test:api": "npm run build:shared && vitest run tests/api",
+    "test:ws": "npm run build:shared && vitest run tests/integration tests/performance",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.18.0",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^22.10.5",
+    "@types/supertest": "^6.0.2",
+    "@types/ws": "^8.5.14",
+    "concurrently": "^9.1.2",
+    "eslint": "^9.18.0",
+    "eslint-plugin-react-hooks": "^5.1.0",
+    "eslint-plugin-react-refresh": "^0.4.18",
+    "globals": "^15.14.0",
+    "mongodb-memory-server": "^10.1.4",
+    "supertest": "^7.0.0",
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.20.0",
+    "vitest": "^3.0.4",
+    "ws": "^8.18.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

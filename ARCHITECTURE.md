@@ -1,0 +1,193 @@
+# Architecture — Krikbuzz Live (`ARCHITECTURE.md`)
+
+## 1. High-Level System Architecture
+
+```mermaid
+flowchart LR
+    subgraph Client["React + Vite + Tailwind Client"]
+        UI["Scoreboard / Commentary / Predictions / Chat / Ask"]
+        WSClient["useMatchSocket (Reconnect + Backoff + Gap Catch-up)"]
+        API["REST API Client (JWT Bearer)"]
+    end
+
+    subgraph Server["Node.js + Express + ws Server"]
+        REST["Express REST API (/api/*)"]
+        Auth["JWT Auth & Role Middleware"]
+        WSHub["Native WebSocket Hub (/ws?matchId&since)"]
+        Sim["Authoritative Cricket Simulator (Mongo Lease)"]
+        Pred["Prediction Settlement & Leaderboard"]
+        Rate["Rolling Window Rate Limiter (5 / 10s)"]
+        AIQ["Async Non-Blocking Commentary Queue"]
+        Stats["Deterministic Match Stats Builder"]
+        AISvc["Gemini AI Service (@google/genai)"]
+    end
+
+    subgraph DB["MongoDB (Mongoose)"]
+        Users[(Users)]
+        Matches[(Matches & MatchCycles)]
+        Seq[(SequenceCounter)]
+        Balls[(Deliveries)]
+        Preds[(Predictions)]
+        Chats[(ChatMessages)]
+        Comm[(AiCommentary)]
+    end
+
+    Gemini["Google Gemini API"]
+
+    UI --> API --> REST
+    UI --> WSClient <--> WSHub
+    REST --> Auth
+    REST --> Pred
+    REST --> Rate
+    REST --> Stats
+    Sim --> Seq
+    Sim --> Balls
+    Sim --> Matches
+    Sim -->|"1. Broadcast immediately"| WSHub
+    Sim -->|"2. Enqueue async"| AIQ
+    Sim -->|"3. Over completed"| Pred
+    AIQ --> AISvc --> Gemini
+    AIQ --> Comm
+    AIQ -->|"Update commentary"| WSHub
+    Stats --> Balls
+    Stats --> Matches
+    REST --> AISvc
+    Pred --> Preds
+    REST --> Chats
+    Auth --> Users
+```
+
+---
+
+## 2. Database Relationships & Indexes
+
+| Collection | Key Fields | Indexes & Constraints | Purpose |
+|---|---|---|---|
+| `Users` | `name`, `email`, `passwordHash`, `role` (`fan` \| `admin`) | Unique index on lowercase `email` | Authentication & server-side RBAC |
+| `SequenceCounter` | `_id` (`match:<matchId>`), `seq` | Primary `_id` with atomic `$inc` | Guarantees monotonically increasing `seq` across restarts & match cycles |
+| `Matches` | `matchId`, `currentCycleId`, `cycleNumber`, `status`, `currentInnings`, `target`, `innings`, `lockOwner`, `lockExpiresAt` | Unique `matchId`, index on `currentCycleId` | Authoritative match snapshot + atomic simulator lease |
+| `MatchCycles` | `matchCycleId`, `matchId`, `cycleNumber`, `status`, `teams`, `target`, `resultText` | Unique `matchCycleId`, compound `(matchId, cycleNumber desc)` | Historical archive & isolation across auto-restarts |
+| `Players` | `playerId`, `teamId`, `name`, `role` | Unique `playerId`, index on `teamId` | Squad rosters for simulated teams |
+| `Deliveries` | `matchId`, `matchCycleId`, `seq`, `innings`, `over`, `overNumber`, `legalBall`, `extraType`, `runsBat`, `totalRuns`, `isWicket`, `commentary`, `commentarySource` | **Unique `(matchId, seq)`**; compound `(matchId, matchCycleId, innings, overNumber)` | Persistent event log powering replay, stats, and over scoring |
+| `Predictions` | `matchId`, `matchCycleId`, `userId`, `innings`, `over`, `bucket`, `status`, `actualRuns`, `actualBucket`, `pointsAwarded` | **Unique `(matchId, matchCycleId, userId, innings, over)`** | Race-free one-prediction-per-fan-per-over enforcement |
+| `ChatMessages` | `matchId`, `matchCycleId`, `userId`, `userName`, `userRole`, `text`, `createdAt` | Compound `(matchId, createdAt desc)` & `(matchId, userId, createdAt desc)` | Persistent approved chat history |
+| `AiCommentary` | `matchId`, `matchCycleId`, `seq`, `commentary`, `source`, `model`, `attempts`, `latencyMs`, `errorMessage` | **Unique `(matchId, seq)`** | Deduplicated AI commentary audit log & failure tracking |
+
+---
+
+## 3. WebSocket Event Flow & Race-Free Reconnection Recovery
+
+Endpoint: `/ws?matchId=<id>&since=<seq>`
+
+```mermaid
+sequenceDiagram
+    participant C as Reconnecting Client
+    participant WS as MatchWebSocketHub
+    participant DB as MongoDB (Deliveries)
+    participant Sim as Simulator
+
+    C->>WS: Connect /ws?matchId=demo&since=42
+    Note over WS: Add client to room with isReplaying = true
+    WS->>DB: Query { matchId: "demo", seq: { $gt: 42 } } sorted asc
+    Sim->>WS: Live ball seq=46 arrives during DB read
+    Note over WS: Client isReplaying=true -> buffer seq=46 in ballBuffer
+    DB-->>WS: Returns balls [43, 44, 45]
+    WS-->>C: Send ball 43, 44, 45 (update lastSentSeq = 45)
+    Note over WS: Drain ballBuffer sorted asc, skip seq <= lastSentSeq
+    WS-->>C: Send ball 46 (update lastSentSeq = 46)
+    Note over WS: Flip isReplaying = false
+    WS-->>C: Send replay_complete { replayedCount: 3, lastSeq: 46 }
+    WS-->>C: Send latest snapshot
+    Sim->>WS: Live ball seq=47 arrives
+    WS-->>C: Send ball 47 immediately
+```
+
+Why this guarantees **zero missed balls** and **zero duplicates**:
+1. Deliveries are **persisted to MongoDB before broadcasting**.
+2. Joining the room with `isReplaying = true` happens **synchronously before** awaiting MongoDB.
+3. Any live delivery emitted during the replay query is buffered in `ballBuffer` rather than dropped or sent out of order.
+4. Both replay and buffer flush enforce `seq > lastSentSeq`.
+5. Client-side (`useMatchSocket.ts`) also tracks `seenSeqRef`, reconnects with exponential backoff (`1s → 2s → 4s → ... max 15s + jitter`), sends `since=lastSeqRef.current`, and performs REST gap catch-up if a gap is ever detected.
+6. Dead connections are reaped by a 25-second WebSocket `ping`/`pong` heartbeat.
+
+---
+
+## 4. Prediction Scoring & Assumptions
+
+- **Buckets:** `0-5`, `6-10`, `11+`
+- **Scoring:**
+  - Exact bucket: **10 points**
+  - Adjacent bucket (`0-5` ↔ `6-10`, or `6-10` ↔ `11+`): **3 points**
+  - Non-adjacent (`0-5` ↔ `11+`): **0 points**
+- **Documented Assumptions:**
+  - `over` is **1-indexed** (`over: 1` = balls `0.1`–`0.6`, `over: 2` = balls `1.1`–`1.6`).
+  - An over **locks as soon as its very first delivery is bowled — including illegal deliveries** (wides or no-balls).
+  - Actual over runs **include all extras** (wides & no-balls) bowled during that over.
+  - One prediction per fan per `(matchCycleId, innings, over)` is guaranteed at the database layer via a compound unique index, eliminating race conditions under concurrent requests.
+  - Settlement uses an atomic conditional update (`{ _id, status: 'pending' }`), making scoring strictly **idempotent**.
+  - `matchCycleId` scopes predictions and leaderboards so restarted demo cycles never mix points from prior matches.
+
+---
+
+## 5. AI Architecture & Hallucination Prevention
+
+### Single-Ball Commentary (Async Non-Blocking Queue)
+- Scoreboard delivery broadcasts **never wait** for Gemini.
+- `commentaryQueue.enqueue(delivery)` runs asynchronously with bounded concurrency (`GEMINI_CONCURRENCY`, default 2) and deduplication by `${matchId}:${seq}` + DB unique index.
+- Prompt receives **only** that single ball's JSON facts.
+- A sanitizer enforces a single concise line, and a filter rejects invented shot/fielding terms (`cover drive`, `yorker`, `long-off`, etc.).
+- Timeouts (`8s`) and bounded retries (`2` with backoff) handle transient `429`/`503` errors.
+- On failure or unconfigured key, a clearly flagged factual fallback (`commentarySource: "fallback"`) is stored and broadcast — **never counted as Gemini success**.
+
+### Ask the Match (Grounded Q&A)
+1. **Prompt-injection filter** blocks override/jailbreak attempts before calling Gemini.
+2. **Topic scope filter** immediately refuses unsupported topics (weather, player salaries, IPL history, betting odds).
+3. **Deterministic stats engine** (`matchStats.service.ts`) computes all counts, run rates, top scorer, best bowler, boundaries, extras, and last over directly from MongoDB.
+4. **Numeric claim verification** (`validateNumericalClaims`) extracts every number in Gemini's output and verifies it exists in the verified facts JSON. If Gemini hallucinates any unsupported number, its output is discarded and a deterministic answer is returned instead.
+
+### Fan Chat Moderation (Fail-Closed)
+1. Rolling window rate limiter enforces max **5 messages per 10 seconds per user** (`429` + `Retry-After`).
+2. Duplicate message spam within 5 seconds returns `409`.
+3. Gemini classifies only text wrapped in `<message>` tags and must return strict JSON `{ "allowed": boolean, "reason": string }`.
+4. Rejected messages return **HTTP `422`**, are never saved, and are never broadcast.
+5. If Gemini fails, times out, or is unconfigured, the server **fails closed with HTTP `503`** — unmoderated messages are never silently approved.
+
+---
+
+## 6. Security Decisions
+
+- Public `POST /api/auth/signup` **hardcodes** `role: 'fan'` and ignores any client-supplied role.
+- Admin accounts are provisioned solely through `npm run seed:admin` reading environment variables.
+- Passwords are hashed with `bcryptjs` (salt rounds 10); `passwordHash` is never returned in API responses.
+- `requireAuth` verifies JWT signature **and** checks the user in MongoDB so role changes/deletions take effect immediately.
+- `helmet`, explicit `CORS_ORIGIN`, Zod input validation on every endpoint, and `128kb` JSON body limit.
+- Zero credentials in frontend bundle (`VITE_*` variables contain only optional public base URLs).
+
+---
+
+## 7. Performance Trade-offs & Scaling to 100,000 Concurrent Fans
+
+### What Breaks First at 100,000 Concurrent Fans?
+1. **Single Node.js Process Memory & Event Loop (Fan-out bottleneck):**
+   - Holding 100k open TCP/WebSocket sockets on one process consumes ~2–5 GB RAM just for socket buffers and TLS state.
+   - Serializing and writing 100k JSON frames sequentially in a single `for` loop introduces head-of-line blocking and pushes tail latency past 1 second.
+2. **MongoDB Reconnect Replay Stampede:**
+   - If a brief blip disconnects 100k fans at once, 100k simultaneous `DeliveryModel.find({ seq: { $gt: since } })` queries will saturate MongoDB CPU and connection pools.
+3. **In-Memory Chat Rate Limiter:**
+   - `RollingWindowRateLimiter` stores timestamps in process RAM — across multiple Node instances, a user could bypass the 5/10s limit by hitting different pods.
+4. **LLM Quota & Cost:**
+   - If 100k users call Ask the Match or Chat simultaneously, Gemini RPM/TPM limits are hit immediately without caching and queueing.
+
+### How We Would Scale Beyond One Instance
+1. **Horizontal WebSocket Gateway Tier + Redis Pub/Sub:**
+   - Run multiple stateless WS gateway nodes (behind an L4/L7 load balancer with WebSocket upgrade support).
+   - Keep **one** singleton simulator (already protected by our MongoDB lease) publishing each delivery once to a Redis Pub/Sub channel (or Redis Streams). Each gateway fans out only to its locally connected sockets (~2k–5k per pod).
+2. **Shared Hot Replay Cache (Redis Sorted Set / Ring Buffer):**
+   - Cache the last ~200 deliveries per match in Redis so 99% of reconnecting clients replay from RAM in sub-millisecond time without touching MongoDB.
+   - Add client reconnect jitter (already implemented) to spread reconnection bursts.
+3. **Distributed Rate Limiting:**
+   - Move the rolling-window rate limiter to Redis (`ZREMRANGEBYSCORE` + `ZCARD` + `ZADD` via Lua script).
+4. **Pre-serialized Payloads & Backpressure:**
+   - We already call `JSON.stringify(msg)` once per broadcast instead of once per client. At 100k scale, also drop/close slow consumers whose `ws.bufferedAmount` exceeds a threshold.
+5. **Read-Through Cache for Ask the Match:**
+   - Cache common questions ("current score", "top scorer") keyed by `(matchId, lastSeq)` in Redis for instant zero-LLM-cost responses.

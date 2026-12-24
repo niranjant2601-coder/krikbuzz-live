@@ -1,0 +1,179 @@
+import { useState } from 'react';
+import { AlertCircle, Bot, MessageSquare, RefreshCw, Sparkles, Target } from 'lucide-react';
+import { useAuth } from './hooks/useAuth.js';
+import { useMatchSocket } from './hooks/useMatchSocket.js';
+import { Navbar } from './components/Navbar.js';
+import { AuthModal } from './components/AuthModal.js';
+import { ScoreboardCard } from './components/ScoreboardCard.js';
+import { CommentaryFeed } from './components/CommentaryFeed.js';
+import { PredictionsPanel } from './components/PredictionsPanel.js';
+import { FanChatPanel } from './components/FanChatPanel.js';
+import { AskMatchPanel } from './components/AskMatchPanel.js';
+import { AdminControlsBar } from './components/AdminControlsBar.js';
+
+type ActiveTab = 'live' | 'predictions' | 'ask';
+const DEMO_MATCH_ID = 'demo';
+
+export default function App() {
+  const { user, logout } = useAuth();
+  const {
+    match,
+    balls,
+    chatMessages,
+    leaderboard,
+    connectionStatus,
+    lastSeq,
+    replayedCount,
+    initialLoading,
+    error,
+    reconnectAttempt,
+    retryNow
+  } = useMatchSocket(DEMO_MATCH_ID);
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>('live');
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+
+  const openAuth = (mode: 'login' | 'signup' = 'login') => {
+    setAuthMode(mode);
+    setAuthModalOpen(true);
+  };
+
+  return (
+    <div className="min-h-screen bg-navy-950 text-slate-100 flex flex-col">
+      {/* Keyboard skip link */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-emerald-500 focus:px-4 focus:py-2 focus:text-xs focus:font-bold focus:text-navy-950"
+      >
+        Skip to live match centre
+      </a>
+
+      <Navbar
+        user={user}
+        connectionStatus={connectionStatus}
+        lastSeq={lastSeq}
+        reconnectAttempt={reconnectAttempt}
+        onOpenAuth={openAuth}
+        onLogout={logout}
+        onRetryConnection={retryNow}
+      />
+
+      <main id="main-content" className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 sm:px-6 space-y-5">
+        {/* Error banner with retry */}
+        {error && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200"
+          >
+            <span className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" aria-hidden="true" />
+              {error}
+            </span>
+            <button
+              type="button"
+              onClick={retryNow}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-500/20 px-3 py-1.5 font-semibold text-rose-100 transition hover:bg-rose-500/30"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              Reconnect
+            </button>
+          </div>
+        )}
+
+        {/* Reconnect replay confirmation */}
+        {replayedCount > 0 && connectionStatus === 'connected' && (
+          <div
+            role="status"
+            className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-200"
+          >
+            Synced cleanly after reconnect — recovered <strong>{replayedCount}</strong> missed{' '}
+            {replayedCount === 1 ? 'delivery' : 'deliveries'} in sequence order.
+          </div>
+        )}
+
+        {/* Admin controls (visible only to authenticated admins) */}
+        {user?.role === 'admin' && <AdminControlsBar matchId={DEMO_MATCH_ID} />}
+
+        {/* Prominent live scoreboard */}
+        <ScoreboardCard match={match} recentBalls={balls} loading={initialLoading} />
+
+        {/* Section tabs (mobile-first, accessible) */}
+        <div
+          className="flex flex-wrap items-center gap-2 border-b border-slate-800/80 pb-3"
+          role="tablist"
+          aria-label="Match centre sections"
+        >
+          {(
+            [
+              { id: 'live', label: 'Commentary & Chat', Icon: Sparkles },
+              { id: 'predictions', label: 'Predictions & Board', Icon: Target },
+              { id: 'ask', label: 'Ask the Match', Icon: Bot }
+            ] as const
+          ).map(({ id, label, Icon }) => {
+            const active = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveTab(id)}
+                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${
+                  active
+                    ? 'bg-emerald-500 text-navy-950 shadow-lg shadow-emerald-950/50'
+                    : 'bg-navy-900 text-slate-300 border border-slate-800 hover:border-slate-600 hover:text-white'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Tab panels */}
+        {activeTab === 'live' && (
+          <div className="grid gap-4 lg:grid-cols-[1.25fr_1fr]" role="tabpanel" aria-label="Commentary and Fan Chat">
+            <CommentaryFeed balls={balls} loading={initialLoading} />
+            <FanChatPanel matchId={DEMO_MATCH_ID} messages={chatMessages} onOpenAuth={() => openAuth('login')} />
+          </div>
+        )}
+
+        {activeTab === 'predictions' && (
+          <div role="tabpanel" aria-label="Predictions and Leaderboard">
+            <PredictionsPanel
+              matchId={DEMO_MATCH_ID}
+              match={match}
+              leaderboard={leaderboard}
+              onOpenAuth={() => openAuth('login')}
+            />
+          </div>
+        )}
+
+        {activeTab === 'ask' && (
+          <div role="tabpanel" aria-label="Ask the Match">
+            <AskMatchPanel matchId={DEMO_MATCH_ID} />
+          </div>
+        )}
+      </main>
+
+      <footer className="mt-8 border-t border-slate-800/70 bg-navy-950/80 py-4 text-center text-[11px] text-slate-500">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-x-4 gap-y-1 px-4">
+          <span>Krikbuzz Live · India AI Open Round 2</span>
+          <span className="hidden sm:inline" aria-hidden="true">•</span>
+          <span className="inline-flex items-center gap-1">
+            <MessageSquare className="h-3 w-3" aria-hidden="true" />
+            Real-time WebSocket hub + MongoDB persistence + Gemini AI
+          </span>
+        </div>
+      </footer>
+
+      <AuthModal
+        isOpen={authModalOpen}
+        initialMode={authMode}
+        onClose={() => setAuthModalOpen(false)}
+      />
+    </div>
+  );
+}

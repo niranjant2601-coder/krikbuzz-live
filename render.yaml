@@ -1,0 +1,38 @@
+services:
+  - type: web
+    name: krikbuzz-live
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: node server/dist/index.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 5000
+      - key: SIMULATION_ENABLED
+        value: "true"
+      - key: SIMULATION_INTERVAL_MS
+        value: "2500"
+      - key: SIMULATION_MATCH_ID
+        value: demo
+      - key: SIMULATION_OVERS_PER_INNINGS
+        value: "5"
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GEMINI_COMMENTARY_ENABLED
+        value: "true"
+      - key: CHAT_RATE_LIMIT_MAX
+        value: "5"
+      - key: CHAT_RATE_LIMIT_WINDOW_MS
+        value: "10000"
+      # Set these securely in the Render dashboard (NEVER commit real secrets):
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
