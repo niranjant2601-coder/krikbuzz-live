@@ -17,9 +17,10 @@ flowchart LR
         Sim["Authoritative Cricket Simulator (Mongo Lease)"]
         Pred["Prediction Settlement & Leaderboard"]
         Rate["Rolling Window Rate Limiter (5 / 10s)"]
-        AIQ["Async Non-Blocking Commentary Queue"]
+        AIQ["Async Commentary Queue (Single-Ball Fallback)"]
+        Batch["120-Ball Batch Pre-Generator (Compact IDs)"]
         Stats["Deterministic Match Stats Builder"]
-        AISvc["Gemini AI Service (@google/genai)"]
+        AISvc["Gemini AI Service (@google/genai · gemini-3.5-flash-lite)"]
     end
 
     subgraph DB["MongoDB (Mongoose)"]
@@ -30,6 +31,8 @@ flowchart LR
         Preds[(Predictions)]
         Chats[(ChatMessages)]
         Comm[(AiCommentary)]
+        Staged[(PrivateStagedDelivery)]
+        Quota[(AiQuotaUsage)]
     end
 
     Gemini["Google Gemini API"]
@@ -40,13 +43,18 @@ flowchart LR
     REST --> Pred
     REST --> Rate
     REST --> Stats
+    Sim -->|"Private refill"| Batch
+    Batch --> AISvc --> Gemini
+    Batch --> Quota
+    Batch --> Staged
+    Sim -->|"Pop on schedule"| Staged
     Sim --> Seq
     Sim --> Balls
     Sim --> Matches
     Sim -->|"1. Broadcast immediately"| WSHub
-    Sim -->|"2. Enqueue async"| AIQ
+    Sim -->|"2. Empty-buffer fallback"| AIQ
     Sim -->|"3. Over completed"| Pred
-    AIQ --> AISvc --> Gemini
+    AIQ --> AISvc
     AIQ --> Comm
     AIQ -->|"Update commentary"| WSHub
     Stats --> Balls
@@ -72,6 +80,8 @@ flowchart LR
 | `Predictions` | `matchId`, `matchCycleId`, `userId`, `innings`, `over`, `bucket`, `status`, `actualRuns`, `actualBucket`, `pointsAwarded` | **Unique `(matchId, matchCycleId, userId, innings, over)`** | Race-free one-prediction-per-fan-per-over enforcement |
 | `ChatMessages` | `matchId`, `matchCycleId`, `userId`, `userName`, `userRole`, `text`, `createdAt` | Compound `(matchId, createdAt desc)` & `(matchId, userId, createdAt desc)` | Persistent approved chat history |
 | `AiCommentary` | `matchId`, `matchCycleId`, `seq`, `commentary`, `source`, `model`, `attempts`, `latencyMs`, `errorMessage` | **Unique `(matchId, seq)`** | Deduplicated AI commentary audit log & failure tracking |
+| `PrivateStagedDelivery` | `matchId`, `draftId`, `draftOrder`, `matchCycleId`, `cycleNumber`, `outcome`, `deliveryData`, `nextState`, `commentary`, `commentarySource` | **Unique `draftId`**, **Unique `(matchId, draftOrder)`** | **Private internal-only** buffer of pre-generated upcoming deliveries & validated commentary; never queried by public APIs, WS, Ask, or Predictions |
+| `AiQuotaUsage` | `_id` (`commentary:YYYY-MM-DD`), `utcDate`, `callsUsed`, `geminiLinesGenerated`, `fallbackLinesGenerated`, `lastCallAt`, `lastError` | Primary `_id` with atomic conditional `$inc` | Persistent daily Gemini commentary quota accounting across server restarts |
 
 ---
 
@@ -131,7 +141,14 @@ Why this guarantees **zero missed balls** and **zero duplicates**:
 
 ## 5. AI Architecture & Hallucination Prevention
 
-### Single-Ball Commentary (Async Non-Blocking Queue)
+### Quota-Efficient 120-Delivery Batched Pre-Generation (`batchCommentary.service.ts`)
+- At 1 ball / `2.5s` (`34,560` balls/day), single-ball commentary exceeds the verified `500` RPD free tier on `gemini-3.5-flash-lite`.
+- The simulator privately simulates up to **120 upcoming deliveries** into `PrivateStagedDelivery` (no public `seq` assigned!) and generates all 120 commentary lines in **one structured JSON Gemini request** using compact IDs (`"1".."120"`) instead of 42-char UUIDs to prevent `maxOutputTokens` truncation (`~2,782–3,216` output tokens vs `16,384` cap).
+- **Daily budget:** `34,560 ÷ 120 = 288` RPD (**<= `300` cap** enforced persistently via `AiQuotaUsage`), reserving **`212` RPD** for Chat Moderation & Ask the Match.
+- **Future-data protection & prediction integrity:** No public REST route, WebSocket event, Ask the Match query, or prediction endpoint ever reads `PrivateStagedDelivery`. Predictions remain open until a delivery is popped, assigned its public `seq`, persisted to `DeliveryModel`, and broadcast at its scheduled time (drift-compensated `setTimeout` scheduler).
+- **Independent per-line validation:** Exact ID match, no duplicates, single line `<= 180` chars, no invented shot/fielding terms, both bowler & striker names present, all numeric tokens strictly present in that ball's data, and no false wicket claims. Any invalid/missing line falls back honestly to labeled `factual-fallback`.
+
+### Single-Ball Commentary (Empty-Buffer Async Fallback Queue)
 - Scoreboard delivery broadcasts **never wait** for Gemini.
 - `commentaryQueue.enqueue(delivery)` runs asynchronously with bounded concurrency (`GEMINI_CONCURRENCY`, default 2) and deduplication by `${matchId}:${seq}` + DB unique index.
 - Prompt receives **only** that single ball's JSON facts.

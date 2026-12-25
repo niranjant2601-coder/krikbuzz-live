@@ -72,6 +72,13 @@ describe('M6 – Async Non-Blocking Commentary Queue', () => {
   });
 
   it('records honest fallback source when Gemini is unavailable', async () => {
+    setTestAiOverrides({
+      adapter: {
+        generateText: async () => {
+          throw new Error('503 Service Unavailable (simulated outage)');
+        }
+      }
+    });
     const { delivery } = await simulator.simulateOneBall('demo', {
       legalBall: true, extraType: 'none', extraRuns: 0, runsBat: 6, isWicket: false, wicketType: null
     });

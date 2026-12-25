@@ -9,14 +9,14 @@ Krikbuzz Live is a production-quality, real-time T20 cricket match centre featur
 ## Features (Mandatory M1–M7)
 
 - **M1 — Authentication & Roles:** JWT Bearer signup/login, bcrypt password hashing, duplicate email prevention (`409`), hardcoded `fan` public signup, server-side RBAC (`401`/`403`), and secure CLI admin provisioning (`npm run seed:admin`).
-- **M2 — Live Simulation Engine:** Always-running `demo` match (~2.5s interval), runs/4s/6s/wickets/wides/no-balls, legal-ball overs & run-rate math, strike & bowler rotation, innings transitions, targets, match results, automatic loop restart with `matchCycleId` isolation, atomic MongoDB simulator lease, and persistent monotonic `seq`.
+- **M2 — Live Simulation Engine:** Always-running `demo` match (2.5s drift-compensated `setTimeout` scheduler), runs/4s/6s/wickets/wides/no-balls, legal-ball overs & run-rate math, strike & bowler rotation, innings transitions, targets, match results, automatic loop restart with `matchCycleId` isolation, atomic MongoDB simulator lease, and persistent monotonic `seq`.
 - **M3 — Real-Time WebSockets:** Native `/ws?matchId=<id>&since=<seq>` hub, race-free replay-to-live buffering, duplicate suppression, 25s ping/pong heartbeats, exponential backoff reconnection, and client-side gap catch-up.
 - **M4 — Predictions & Leaderboard:** Upcoming over buckets (`0-5`, `6-10`, `11+`), locks on the first delivery (including illegal wides/no-balls), compound unique index preventing concurrent duplicates, idempotent scoring (10 exact / 3 adjacent / 0 non-adjacent, extras included), and live cycle-scoped leaderboard.
 - **M5 — Fan Chat & Moderation:** Persistent match-specific chat, WebSocket broadcast, rolling **5 messages / 10 seconds** rate limit (`429` + `Retry-After`), duplicate spam guard (`409`), genuine Gemini AI moderation (`422` for abuse, never stored/broadcast), and **fail-closed** `503` on AI outage.
-- **M6 — Grounded AI:**
-  - **Single-ball commentary:** Async non-blocking background queue (scoreboard never waits for AI), deduplicated per `(matchId, seq)`, single-ball JSON prompt, shot-hallucination filter, retries/timeouts, honest `fallback` labeling.
+- **M6 — Grounded AI (`gemini-3.5-flash-lite`):**
+  - **Batched AI commentary:** Privately pre-generates upcoming simulated deliveries into an internal-only `PrivateStagedDelivery` collection (never exposed to public APIs, WebSockets, Ask the Match, or Predictions until release time) and generates **120 grounded commentary lines per Gemini API call** using compact `"1".."120"` IDs (`288` RPD projection, reserving **`212` RPD** for Chat & Ask on a 500 RPD free tier). Persistent daily quota accounting lives in MongoDB (`AiQuotaUsage`), counting every attempt, retry, and failure. Auto-refills in the background when buffer drops below `30` balls. Scoreboard never waits for AI. Honest `fallback` labeling is preserved.
   - **Ask the Match:** Deterministic MongoDB stats builder, prompt-injection defense, unsupported-topic refusal, and numeric claim verification against verified facts JSON.
-- **M7 — Product Quality:** Mobile-first deep-navy & emerald UI, responsive 375px–1440px layout, loading skeletons, empty states, error/reconnect feedback, keyboard skip link, focus indicators, and ARIA live regions.
+- **M7 — Product Quality:** Mobile-first deep-navy & emerald UI, responsive `320×568`–`1920×1080` layout, loading skeletons, empty states, error/reconnect feedback, keyboard skip link, focus indicators, and ARIA live regions.
 
 ---
 
@@ -72,11 +72,17 @@ Copy `.env.example` to `.env` and fill in your values:
 cp .env.example .env
 ```
 Key variables:
-- `MONGODB_URI` — MongoDB connection string
-- `JWT_SECRET` — Strong random secret (>= 32 chars)
+- `MONGODB_URI` — MongoDB connection string (local or MongoDB Atlas)
+- `JWT_SECRET` — Strong random secret (`>= 32` chars; generate with `node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"`)
 - `GEMINI_API_KEY` — Google AI Studio API key
-- `GEMINI_MODEL` — Defaults to `gemini-2.5-flash`
+- `GEMINI_MODEL` — Defaults to `gemini-3.5-flash-lite`
+- `GEMINI_COMMENTARY_ENABLED` — Enable batched AI commentary (`true` / `false`)
+- `GEMINI_COMMENTARY_BATCH_SIZE` — Deliveries per structured JSON Gemini call (default `120`)
+- `GEMINI_COMMENTARY_BATCH_REFILL_AT` — Background refill threshold (default `30` balls ≈ 75s runway)
+- `GEMINI_COMMENTARY_DAILY_BUDGET` — Persistent daily commentary cap in MongoDB (default `300`, reserving `200` RPD for Chat & Ask)
+- `GEMINI_BATCH_TIMEOUT_MS` — Timeout per batch call (default `45000` ms)
 - `ADMIN_EMAIL` / `ADMIN_PASSWORD` — Used **only** by `npm run seed:admin`
+- `DEMO_FAN_EMAIL` / `DEMO_FAN_PASSWORD` — Optional demo fan provisioned by `npm run seed:admin`
 
 ### 4. Provision Admin & Demo Match
 ```bash
@@ -146,9 +152,10 @@ Supporting endpoints: `GET /api/auth/me`, `GET /api/matches/:id`, `GET /api/matc
 
 ## Feature Completion Status
 
-See [REQUIREMENTS.md](file:///c:/Users/NIRANJAN/Downloads/Krikbuzz-Live/REQUIREMENTS.md) for full traceability.
-- **M1–M7 (Mandatory):** Implemented & verified locally (see `TEST_REPORT.md` for exact results).
-- **G1, G2 & Bonus:** Intentionally deferred pending approval after mandatory requirements verification.
+See [REQUIREMENTS.md](file:///c:/Users/NIRANJAN/Downloads/Krikbuzz-Live/REQUIREMENTS.md) and [TEST_REPORT.md](file:///c:/Users/NIRANJAN/Downloads/Krikbuzz-Live/TEST_REPORT.md) for full evidence:
+- **M1, M4, M5, M6.1 (11.2-min 260-ball run), M6.2, M7 (automated/Playwright):** Verified locally against real MongoDB Atlas & `gemini-3.5-flash-lite` (`53/53` Vitest tests, `4/4` Playwright E2E tests across 7 viewports).
+- **M2.1 & M3.4 Timing SLAs:** **PARTIAL** — local 50-client WS load test passed (`max 26 ms`, `0` missing/dup/ooo), while the remote home-laptop → Atlas M0 260-ball run saw `1/259` tick interval at `3,143 ms` and `3/260` WS frames `> 1,000 ms` (`max 2,418 ms`, `broadcastMs: 1 ms`). Must be re-verified on the deployed server co-located in the same region as Atlas.
+- **G1, G2 & Bonus:** Intentionally deferred pending approval after mandatory requirements deployment.
 
 ---
 
@@ -157,7 +164,8 @@ See [REQUIREMENTS.md](file:///c:/Users/NIRANJAN/Downloads/Krikbuzz-Live/REQUIREM
 Full instructions: [docs/DEPLOYMENT.md](file:///c:/Users/NIRANJAN/Downloads/Krikbuzz-Live/docs/DEPLOYMENT.md).
 
 **Honest Limitations:**
-1. **Free-tier Gemini quotas:** A ball every 2.5s equals ~34,560 deliveries/day. Unattended 24/7 AI commentary will hit free-tier RPD quotas; Krikbuzz Live degrades honestly to labeled factual fallback (`commentarySource: "fallback"`).
+1. **Free-tier Gemini quota ceiling:** At 120 deliveries/call, continuous commentary uses ~`288` RPD out of `500` RPD, leaving ~`212` RPD for Chat Moderation & Ask the Match. Heavy concurrent evaluation traffic can still exhaust free-tier RPD; `AiQuotaUsage` enforces a hard `300` RPD cap and falls back honestly to labeled `factual-fallback`.
 2. **Fail-closed chat moderation:** When `GEMINI_API_KEY` is missing or unreachable, chat safely returns HTTP `503` rather than letting unmoderated text through.
 3. **Single-node WebSocket state & rate limiter:** Designed cleanly for a single always-on Node instance (handles 50+ concurrent clients in milliseconds). Multi-instance scaling requires Redis Pub/Sub and distributed rate limiting (see `ARCHITECTURE.md`).
-4. **Live environment pending user credentials:** External MongoDB Atlas URI, Gemini API key, and cloud hosting deployment require user approval and credentials.
+4. **Public deployment & 24h soak pending:** Application is verified locally against live Atlas & Gemini, but public hosting deployment, same-region timing re-verification, and a 24-hour unattended soak test have not yet been executed.
+5. **Render free-tier sleep:** Render's `free` plan sleeps after 15 minutes idle, which pauses continuous simulation until woken. An always-on plan or keep-alive ping is required for continuous availability through January 31, 2027.

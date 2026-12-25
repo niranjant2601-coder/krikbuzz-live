@@ -263,10 +263,146 @@ Installed `@playwright/test` + Chromium and added reusable test suite [m7-browse
 
 ---
 
-## 11. Not Yet Executed / Remaining Before Submission
+## 11. Quota-Efficient 120-Delivery Batched AI Commentary Verification (`gemini-3.5-flash-lite`)
+
+Implemented private server-side pre-generation (`PrivateStagedDeliveryModel` + `batchCommentary.service.ts`) so continuous AI commentary stays comfortably within the verified Google AI Studio free tier (**15 RPM / 250,000 TPM / 500 RPD**).
+
+### Live Controlled 120-Delivery Structured JSON Batch Probe (`gemini-3.5-flash-lite`)
+| Metric | Actual Measured |
+|---|---|
+| Batch size | `120` deliveries (5 minutes of play at `2.5s`/ball) |
+| Latency | `10,076 ms` |
+| `finishReason` | `STOP` (not truncated) |
+| `promptTokenCount` | `8,372` tokens |
+| `candidatesTokenCount` | `4,677` tokens (fits comfortably inside 8,192 output limit) |
+| `totalTokenCount` | `13,049` tokens (`5.2%` of 250,000 TPM limit) |
+| JSON parse error | `null` |
+| Returned / unique matched IDs | **`120 / 120`** |
+| Missing / duplicate / invalid IDs | **`0 / 0 / 0`** |
+| Hallucinated shot/fielding terms | **`0`** |
+| Missing bowler/striker names | **`0`** |
+
+### Daily Quota Math (24/7 Operation at 1 Ball / 2.5s)
+- Total deliveries/day: `34,560`
+- Batch size: `120` deliveries / Gemini request
+- Commentary API calls/day: **`288` RPD** (below `300` target cap; `0.2` RPM vs `15` RPM limit)
+- Reserved free-tier quota for **Chat Moderation + Ask the Match**: **`212` RPD** (`200` RPD hard floor enforced by `GEMINI_COMMENTARY_DAILY_BUDGET=300`)
+
+### Final Full Single-Pass Verification (After Batch Implementation)
+- `npm run typecheck`: Exit `0`
+- `npm run lint`: Exit `0`
+- `npm run build`: Exit `0`
+- `npm test`: **`13 passed (13)` test files, `52 passed (52)` tests** in `25.77s` (including `tests/integration/batchCommentary.test.ts` verifying per-line grounding, missing/duplicate/invalid handling, strict private-buffer isolation from public APIs & predictions, seq-at-release ordering, manual reset cleanup, and daily budget enforcement).
+- Local 50-client WS load test during suite: `clients=50 balls=5 totalDeliveries=250 missing=0 duplicates=0 outOfOrder=0 latencyMs(avg=8.7, p95=12, max=13)`
+
+---
+
+## 12. Continuous 260-Delivery Live Test at Genuine 2500ms Interval (Atlas + `gemini-3.5-flash-lite`)
+
+Executed an isolated continuous run (`cont-verify-83f67155`) releasing **260 deliveries** at the genuine configured `2500 ms` interval (~11m 25s total) with `GEMINI_COMMENTARY_ENABLED=true` and persistent MongoDB `AiQuotaUsage` accounting.
+
+| Metric | Actual Measured | Result |
+|---|---|---|
+| Total published deliveries | `260` | PASS |
+| Match cycles observed (auto-loop) | `5` | PASS |
+| Missing commentary count | `0` | PASS |
+| Duplicate commentary count | `0` | PASS |
+| Genuine Gemini commentary lines generated (in `AiQuotaUsage`) | **`120`** *(Batch 3 = 120/120 valid; 20 released before stop + 100 buffered)* | PARTIAL |
+| Factual fallback lines (Batches 1 & 2) | `240` *(honestly labeled `fallback`)* | Honest fallback |
+| Actual Gemini API calls consumed (persisted in Atlas) | `4` *(3 batches + 1 retry; `296` remaining of `300` budget)* | PASS |
+| Buffer exhaustion events | `0` | PASS |
+| Delivery interval (avg / max / `> 3000 ms`) | `2,517.4 ms` / `5,017 ms` / **`1`** *(one skipped tick overlapping Atlas round-trip)* | PARTIAL |
+| WebSocket latency (avg / P95 / max / `> 1000 ms`) | `150 ms` / `332 ms` / `585 ms` / **`0`** | PASS |
+| WS duplicates / out-of-order | `0 / 0` | PASS |
+| Zero future data exposure (REST / WS / `/api/ai/status`) | `true` | PASS |
+| Predictions open before ball 1 / locked after ball 1 | `201` / `409` | PASS |
+| Ask the Match while commentary runs | `200`, `provider: "gemini"` | PASS |
+| Chat moderation while commentary runs | `201` | PASS |
+
+### Key Observation & Hardening Applied
+- Two early 120-ball batches fell back cleanly without dropping deliveries or exhausting the buffer, while the 3rd batch succeeded `120/120` with zero hallucinations.
+- Added explicit `console.warn` logging for any batch fallback reason (previously suppressed), preserved `lastBatchError` in `AiQuotaUsage`, and increased default `GEMINI_BATCH_TIMEOUT_MS` from `30,000 ms` to `45,000 ms` (well inside the `75s` refill runway).
+
+---
+
+## 13. M2 Timing Reliability & M6.1 Truncation Root-Cause Fix (Verified Live)
+
+### M2 — Drift-Compensated `setTimeout` Scheduler (`simulator.service.ts`)
+- **Root cause:** `setInterval` skipped an entire `2500 ms` tick whenever a single remote Atlas write exceeded `2500 ms`, producing a `5,017 ms` gap.
+- **Fix:** Replaced `setInterval` with a drift-compensated `setTimeout` loop (`nextDelay = Math.max(50, intervalMs - elapsed)`).
+- **260-Delivery Live Continuous Verification (`cont-verify-b3200a3c`, real Atlas + `gemini-3.5-flash-lite`):**
+  - Delivery interval: **avg `2,508 ms`, max `2,516 ms`, `0` intervals `> 3,000 ms`** *(down from `5,017 ms` / `1` > `3,000 ms`)*.
+  - WebSocket latency: **avg `145.1 ms`, P95 `253 ms`, max `902 ms`, `0` > `1,000 ms`**, `0` duplicates, `0` out-of-order.
+  - Buffer exhaustion events: **`0`**.
+  - Future exposure clean: **`true`**, Predictions open/locked: **`201` / `409`**, Ask during commentary: **`200` (`gemini`)**, Chat moderation: **`201`**.
+
+### M6.1 — Exact Root Cause of Batch Fallbacks & Fix (`batchCommentary.service.ts`)
+- **Evidence from live run logs:**
+  ```text
+  [BatchCommentary] Malformed batch JSON: Unterminated string in JSON at position 15938 (line 476 column 23)
+  [BatchCommentary] Malformed batch JSON: Unterminated string in JSON at position 16007 (line 479 column 44)
+  ```
+- **Root cause:** Passing 42-char `draft-<uuid>` strings × 120 deliveries inside both prompt and pretty-printed JSON output pushed responses over the `8,192` `maxOutputTokens` cap, truncating JSON mid-string.
+- **Fix:** Mapped deliveries to compact string IDs (`"1".."120"`) inside the Gemini request/response (mapping back to internal `draftId` afterward), tightened prompt target to `< 14` words, and raised `maxOutputTokens` to `16,384`.
+- **3 Consecutive Live 120-Delivery Batches Verification (360 Deliveries, `gemini-3.5-flash-lite`):**
+| Batch | Gemini | Fallback | Missing / Dup / Invalid / Rejected | Calls | Latency | Prompt Tokens | Output Tokens | Finish |
+|---:|---:|---:|---|---:|---:|---:|---:|---|
+| 1 | `120` | `0` | `0 / 0 / 0 / 0` | `1` | `11,550 ms` | `8,051` | `2,782` | `STOP` |
+| 2 | `120` | `0` | `0 / 0 / 0 / 0` | `1` | `7,069 ms` | `8,054` | `3,216` | `STOP` |
+| 3 | `120` | `0` | `0 / 0 / 0 / 0` | `1` | `9,103 ms` | `8,057` | `2,998` | `STOP` |
+
+- **Total:** **`360 / 360` (`100%`)** genuine Gemini lines in **`3` API calls** (`2,782–3,216` output tokens, >5× below `16,384` cap).
+- **Daily budget projection:** `34,560 ÷ 120 = 288` RPD (**<= `300` budget**, reserving **`212` RPD** for Chat Moderation & Ask the Match).
+
+---
+
+## 14. Final Integrated 260-Delivery Live Verification (`cont-verify-19071f3d`)
+
+Ran **both** fixes together (compact `"1".."120"` IDs + `maxOutputTokens: 16384` + persistent `AiQuotaUsage` + drift-compensated `setTimeout` scheduler) at the genuine **`2,500 ms`** interval against real **MongoDB Atlas** and **`gemini-3.5-flash-lite`** (~11m 11s).
+
+| Metric | Actual Measured | Status |
+|---|---|---|
+| Total published deliveries | **`260`** (`5` match cycles) | PASS |
+| Genuine Gemini commentary published | **`260 / 260` (`100%`)** | PASS |
+| Factual fallback commentary count | **`0`** | PASS |
+| Missing / duplicate commentary | **`0 / 0`** | PASS |
+| Gemini API calls consumed (this run) | **`3`** *(3 × 120-ball batches; `100` valid Gemini balls still buffered; `14` total used today / `286` remaining of `300`)* | PASS |
+| Buffer exhaustion events | **`0`** | PASS |
+| Delivery interval (avg / max / `> 3,000 ms`) | `2,510 ms` / `3,143 ms` / **`1`** *(remote Atlas RTT spike on tick #49; `broadcastMs: 1 ms`)* | PARTIAL (remote RTT) |
+| WS latency (avg / P95 / max / `> 1,000 ms`) | `174.9 ms` / `254 ms` / `2,418 ms` / **`3`** *(same remote Atlas RTT spikes)* | PARTIAL (remote RTT) |
+| WS duplicates / out-of-order | **`0 / 0`** | PASS |
+| Zero future data exposure | **`true`** | PASS |
+| Predictions open before ball 1 / locked after ball 1 | **`201` / `409`** | PASS |
+| Ask the Match while commentary runs | **`200` (`gemini`)** | PASS |
+| Chat moderation while commentary runs | **`201`** | PASS |
+
+---
+
+## 15. Controlled Playwright E2E Flows & Persistence Safety Hardening
+
+Added [m7-flows.spec.ts](file:///c:/Users/NIRANJAN/Downloads/Krikbuzz-Live/tests/e2e/m7-flows.spec.ts) (self-contained ephemeral server + `MongoMemoryServer` + deterministic AI mocks — **0 Gemini quota used**).
+
+- **Result:** **`3 passed (13.3s)`**:
+  1. Chat submit (`201`), abusive `422` rejection alert (never displayed in chat log), and `429` rate-limit alert in browser UI.
+  2. Prediction submission (`6-10`), immediate lock on illegal wide (`Over 1 → Over 2`), over completion settlement (`8r · +10 pts`), and live leaderboard update without manual refresh.
+  3. Network disconnect & reconnect (`setOffline(true/false)`) recovering missed deliveries `#2, #3, #4` in ascending order with **0 duplicates** (`{ s1: 1, s2: 1, s3: 1, s4: 1 }`).
+- **Staged-Delivery Persistence Defect Fixed** (`server/src/services/simulator.service.ts`):
+  - Changed `PrivateStagedDeliveryModel.findOneAndDelete()` to **peek (`findOne`) → persist public `Delivery` + `AiCommentary` + `Match` → delete (`deleteOne`) strictly after commit**, ensuring a transient DB write failure never drops a staged delivery.
+- **`render.yaml` Updated:** Added explicit non-secret batch env var defaults (`GEMINI_COMMENTARY_BATCH_SIZE`, `GEMINI_COMMENTARY_BATCH_REFILL_AT`, `GEMINI_COMMENTARY_DAILY_BUDGET`, `GEMINI_BATCH_TIMEOUT_MS`), removed hardcoded `PORT=5000` (Render injects `PORT` dynamically), and documented the `free` plan 15-minute sleep caveat.
+- **Final Validation:**
+  - `npm run typecheck`: Exit `0`
+  - `npm run lint`: Exit `0`
+  - `npm run build`: Exit `0`
+  - `npm test`: **`13/13` files, `53/53` tests passed** (`39.04s`)
+  - Secret scan across new untracked files: **`0` forbidden files, `0` secret leaks, `0` pattern findings**.
+
+---
+
+## 16. Remaining Mandatory Items Before Submission
 
 | Area | Status | Reason |
 |---|---|---|
-| Live manual screen-reader session (NVDA/VoiceOver) | NOT VERIFIED | Automated ARIA/keyboard/focus checks passed; real assistive tech testing was not performed. |
-| Extended Playwright clickthrough (chat send/`422`/`429`, prediction submit/settle, browser disconnect/reconnect) | NOT VERIFIED (in Playwright) | Verified end-to-end via live Atlas API + WebSocket scripts in M4, M5, and the 50×100 benchmark. |
-| Public deployed URL live verification | NOT VERIFIED | Requires user approval, GitHub commit/push, and cloud hosting deployment. |
+| Public deployment & same-region Atlas timing check | NOT VERIFIED | Must deploy to a persistent Node/WS host in the same region as Atlas and re-verify `< 3s` tick & `< 1s` WS latency on the public URL in an incognito window. |
+| 24-hour unattended continuous soak test | NOT VERIFIED | Verified ~11.2 min (`260` deliveries, `3` batches, `260/260` genuine Gemini). |
+| Manual screen-reader test (NVDA/VoiceOver) | NOT VERIFIED | Automated ARIA/keyboard checks passed; real assistive-tech session not executed. |
+| Git commit & push | Pending user approval | Existing commit `12e4867` preserved untouched; new changes remain uncommitted in working tree. |

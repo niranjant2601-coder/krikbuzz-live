@@ -10,7 +10,10 @@ import { DeliveryModel } from '../../server/src/models/Delivery.js';
 import { PredictionModel } from '../../server/src/models/Prediction.js';
 import { ChatMessageModel } from '../../server/src/models/ChatMessage.js';
 import { AiCommentaryModel } from '../../server/src/models/AiCommentary.js';
+import { AiQuotaUsageModel } from '../../server/src/models/AiQuotaUsage.js';
+import { PrivateStagedDeliveryModel } from '../../server/src/models/PrivateStagedDelivery.js';
 import { SequenceCounterModel } from '../../server/src/models/SequenceCounter.js';
+import { setTestBatchAdapter, resetBatchQuotaStateForTest } from '../../server/src/services/batchCommentary.service.js';
 import { signAuthToken } from '../../server/src/middleware/auth.middleware.js';
 import { simulator } from '../../server/src/services/simulator.service.js';
 import { resetChatRateLimiters } from '../../server/src/services/chat.service.js';
@@ -35,6 +38,7 @@ export async function startTestMongo(): Promise<string> {
     PredictionModel.syncIndexes(),
     ChatMessageModel.syncIndexes(),
     AiCommentaryModel.syncIndexes(),
+    PrivateStagedDeliveryModel.syncIndexes(),
     SequenceCounterModel.syncIndexes()
   ]);
   return uri;
@@ -51,6 +55,8 @@ export async function stopTestMongo(): Promise<void> {
 export async function clearTestDatabase(): Promise<void> {
   resetChatRateLimiters();
   setTestAiOverrides({ adapter: null, moderator: null });
+  setTestBatchAdapter(null);
+  resetBatchQuotaStateForTest();
   commentaryQueue.clear();
   await Promise.all([
     UserModel.deleteMany({}),
@@ -60,6 +66,8 @@ export async function clearTestDatabase(): Promise<void> {
     PredictionModel.deleteMany({}),
     ChatMessageModel.deleteMany({}),
     AiCommentaryModel.deleteMany({}),
+    AiQuotaUsageModel.deleteMany({}),
+    PrivateStagedDeliveryModel.deleteMany({}),
     SequenceCounterModel.deleteMany({})
   ]);
 }

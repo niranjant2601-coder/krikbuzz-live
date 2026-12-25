@@ -1,22 +1,33 @@
 # Honest AI Usage Log (`AI_USAGE.md`)
 
-This file documents where AI tools were used during the development of **Krikbuzz Live** and where AI is used at runtime inside the application.
+This file documents where AI is used at runtime inside **Krikbuzz Live** and where AI coding tools were used during development.
 
 ## 1. Runtime AI Inside the Application
 
-Provider: **Google Gemini API** via the official `@google/genai` SDK (configurable via `GEMINI_MODEL`, defaulting to `gemini-2.5-flash`).
+Provider: **Google Gemini API** via the official `@google/genai` SDK.
+Model: **`gemini-3.5-flash-lite`** (configurable via `GEMINI_MODEL`; updated from deprecated `gemini-2.5-flash` after live API verification returned `404` for new accounts).
+Verified Free-Tier Quota (Google AI Studio): **15 RPM / 250,000 TPM / 500 RPD**.
 
-| Feature | Purpose | Grounding / Safety Mechanism | Fallback Behavior |
+| Feature | Purpose | Grounding, Validation & Quota Mechanism | Fallback Behavior |
 |---|---|---|---|
-| Single-ball commentary (`M6`) | Generate one short factual sentence per delivery using only that ball's data | JSON-only single-ball prompt, forbidden shot/fielding term filter, max 180-char single-line sanitizer, async non-blocking queue | Clearly flagged `commentarySource: "fallback"` factual text (never counted as Gemini success) |
-| Ask the Match (`M6`) | Answer fan questions about the live match | Deterministic MongoDB stats computation (`matchStats.service.ts`), `<question>` delimiter tags, prompt-injection pattern check, unsupported-topic refusal, numeric claim verification against facts JSON | Verified deterministic stats answer if Gemini hallucinates numbers or times out |
-| Fan Chat Moderation (`M5`) | Block abusive, hateful, explicit, or threatening messages | `<message>` delimiter tags, strict JSON verdict parser (`{"allowed": boolean, "reason": string}`), returns HTTP `422` on rejection | **Fail-closed:** returns HTTP `503` and blocks posting if Gemini is missing/unavailable (never silently approves) |
+| **Batched Commentary (`M6.1`)** | Generate one short factual sentence per delivery using only that ball's data | Private pre-generation into `PrivateStagedDelivery` (**120 deliveries per Gemini call** using compact `"1".."120"` IDs + `responseSchema`, `maxOutputTokens: 16384`, `timeout: 45s`, bounded retries). Every line is validated independently: exact ID match, no duplicates, single line `<= 180` chars, no invented shot/fielding terms, both bowler & striker names present, all numbers present in that delivery's own data, no false wicket claims. Daily quota tracked persistently in MongoDB (`AiQuotaUsage`, counting all attempts/retries/failures), capped at `GEMINI_COMMENTARY_DAILY_BUDGET=300` (**288 RPD** projected, reserving **212 RPD** for Chat & Ask). | Clearly flagged `commentarySource: "fallback"` factual text (never counted as Gemini success) |
+| **Ask the Match (`M6.2`)** | Answer fan questions about the live match | Deterministic MongoDB stats computation (`matchStats.service.ts`), `<question>` delimiter tags, prompt-injection pattern check, unsupported-topic refusal, and `validateNumericalClaims()` verifying every number against the facts JSON. | Verified deterministic DB stats answer if Gemini hallucinates numbers or times out |
+| **Fan Chat Moderation (`M5.3`)** | Block abusive, hateful, explicit, or threatening messages while allowing cricket criticism | `<message>` delimiter tags, strict JSON verdict parser (`{"allowed": boolean, "reason": string}`), returns HTTP `422` on rejection (never persisted or broadcast). | **Fail-closed:** returns HTTP `503` and blocks posting if Gemini is missing/unavailable (never silently approves) |
 
-## 2. AI Development Tool Usage
+## 2. AI-Assisted Development Log
 
-AI coding assistance was used during development for:
+AI coding assistance was used during development (December 24, 2026) for:
 - Scaffolding the monorepo structure (`shared/`, `server/`, `client/`, `tests/`).
-- Generating initial implementations for Mongoose schemas, Express routes, WebSocket hub, React components, Tailwind styling, and automated Vitest tests.
-- Debugging test/lint/typecheck issues and drafting documentation (`README.md`, `ARCHITECTURE.md`, `INTERVIEW_PREPARATION.md`, `TEST_REPORT.md`).
+- Generating initial implementations for Mongoose schemas, Express routes, WebSocket hub, React/Tailwind components, Dockerfile/Render blueprint, and automated Vitest + Playwright tests.
+- Diagnosing and fixing real defects encountered during testing:
+  - `AiCommentaryDocument` Mongoose `model` property collision (TS2430).
+  - Missing Vite `ImportMeta` types (`client/src/vite-env.d.ts`).
+  - Regex word-boundary mismatch for `"boundaries"` in `ask.service.ts`.
+  - `structuredClone` `DataCloneError` on Mongoose `DocumentArray` proxies in `cricketEngine.service.ts` / `simulator.service.ts`.
+  - Stale `commentaryQueue.clear()` deduplication set.
+  - Cross-cycle delivery pills & excessive `aria-live` chatter in `ScoreboardCard.tsx`.
+  - Simulator `setInterval` tick-skipping replaced with drift-compensated `setTimeout`.
+  - 120-delivery batch JSON truncation (`maxOutputTokens: 8192` with 42-char UUIDs) resolved via compact `"1".."120"` IDs + `maxOutputTokens: 16384`.
+- Drafting and updating technical documentation (`README.md`, `ARCHITECTURE.md`, `INTERVIEW_PREPARATION.md`, `TEST_REPORT.md`, `REQUIREMENTS.md`, `AI_USAGE.md`).
 
-All code, cricket scoring rules, security boundaries (server-side role checks, unique DB constraints, fail-closed moderation, monotonic sequence counters), API contracts, and test results are reviewed and verified so the developer can explain every file in the 20-minute technical AI walkthrough.
+All code, scoring math, security boundaries, and reported metrics are based on actual files and test executions in this workspace so the developer can explain every line in the 20-minute technical AI walkthrough.

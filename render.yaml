@@ -2,6 +2,9 @@ services:
   - type: web
     name: krikbuzz-live
     runtime: node
+    # NOTE: Render 'free' sleeps after 15 minutes of inactivity, pausing the continuous demo simulator.
+    # For uninterrupted 24/7 operation through January 31, 2027, use an always-on plan (e.g. 'starter')
+    # or an approved external keep-alive monitor pinging /api/health.
     plan: free
     buildCommand: npm install && npm run build
     startCommand: node server/dist/index.js
@@ -9,8 +12,7 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
-      - key: PORT
-        value: 5000
+      # Render injects PORT dynamically; server reads process.env.PORT automatically.
       - key: SIMULATION_ENABLED
         value: "true"
       - key: SIMULATION_INTERVAL_MS
@@ -23,6 +25,14 @@ services:
         value: gemini-3.5-flash-lite
       - key: GEMINI_COMMENTARY_ENABLED
         value: "true"
+      - key: GEMINI_COMMENTARY_BATCH_SIZE
+        value: "120"
+      - key: GEMINI_COMMENTARY_BATCH_REFILL_AT
+        value: "30"
+      - key: GEMINI_COMMENTARY_DAILY_BUDGET
+        value: "300"
+      - key: GEMINI_BATCH_TIMEOUT_MS
+        value: "45000"
       - key: CHAT_RATE_LIMIT_MAX
         value: "5"
       - key: CHAT_RATE_LIMIT_WINDOW_MS

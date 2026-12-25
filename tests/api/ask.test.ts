@@ -48,7 +48,7 @@ describe('M6 – Ask the Match Grounding', () => {
       .post('/api/matches/demo/ask')
       .send({ question: 'How many boundaries were scored?' });
     expect(boundRes.status).toBe(200);
-    expect(boundRes.body.answer).toMatch(/2 boundar(y|ies)/i);
+    expect(boundRes.body.answer).toMatch(/2 (total )?boundar(y|ies)/i);
     expect(boundRes.body.answer).toMatch(/1 fours?/i);
     expect(boundRes.body.answer).toMatch(/1 six(es)?/i);
   });

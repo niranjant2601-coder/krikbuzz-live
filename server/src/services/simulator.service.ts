@@ -2,11 +2,15 @@ import crypto from 'crypto';
 import type { DeliveryPayload, MatchSummary } from '@krikbuzz/shared';
 import { getEnv } from '../config/env.js';
 import { DeliveryModel } from '../models/Delivery.js';
+import { AiCommentaryModel } from '../models/AiCommentary.js';
 import { MatchModel, type MatchDocument } from '../models/Match.js';
 import { MatchCycleModel } from '../models/MatchCycle.js';
 import { PlayerModel } from '../models/Player.js';
+import { PrivateStagedDeliveryModel } from '../models/PrivateStagedDelivery.js';
 import { nextMatchSeq } from '../models/SequenceCounter.js';
 import { toDeliveryPayload, wsHub } from '../ws/hub.js';
+import { isGeminiConfigured } from './ai.service.js';
+import { generateBatchCommentary, type BatchDeliveryInput } from './batchCommentary.service.js';
 import { commentaryQueue } from './commentaryQueue.service.js';
 import { DEMO_PLAYERS, DEMO_TEAMS } from './cricketData.js';
 import {
@@ -34,11 +38,215 @@ export interface SimulateTimings {
 export class CricketSimulatorService {
   private readonly instanceId = `sim-${process.pid}-${crypto.randomUUID().slice(0, 8)}`;
   private timer: NodeJS.Timeout | null = null;
+  private loopRunning = false;
   private isTicking = false;
   private pendingRestartAt: number | null = null;
   private playersSeeded = false;
   private readonly recentBallsCache = new Map<string, { cycleId: string; balls: DeliveryPayload[] }>();
+  private readonly batchRefillInFlight = new Set<string>();
+  public bufferExhaustionEvents = 0;
   public lastTimings: SimulateTimings | null = null;
+
+  /**
+   * Returns only the count of privately staged deliveries (never exposes future data!).
+   */
+  async getPrivateBufferDepth(matchId = getEnv().simulationMatchId): Promise<number> {
+    return PrivateStagedDeliveryModel.countDocuments({ matchId });
+  }
+
+  /**
+   * Clears all privately staged deliveries for a match (used on manual reset or tests).
+   */
+  async clearPrivateBuffer(matchId: string): Promise<void> {
+    await PrivateStagedDeliveryModel.deleteMany({ matchId });
+  }
+
+  /**
+   * Privately pre-generates a batch of upcoming deliveries + validated Gemini commentary.
+   * Public `seq` is NOT incremented and nothing is exposed until each ball's scheduled release.
+   */
+  async refillPrivateBatch(matchId: string): Promise<{ stagedCount: number; geminiCount: number; fallbackCount: number }> {
+    const env = getEnv();
+    if (!env.geminiCommentaryEnabled || !isGeminiConfigured()) {
+      return { stagedCount: 0, geminiCount: 0, fallbackCount: 0 };
+    }
+    if (this.batchRefillInFlight.has(matchId)) {
+      return { stagedCount: 0, geminiCount: 0, fallbackCount: 0 };
+    }
+
+    this.batchRefillInFlight.add(matchId);
+    try {
+      const batchSize = env.geminiCommentaryBatchSize;
+      const lastStaged = await PrivateStagedDeliveryModel.findOne({ matchId })
+        .sort({ draftOrder: -1 })
+        .lean();
+
+      let nextDraftOrder = (lastStaged?.draftOrder ?? 0) + 1;
+      let cursorState: EngineMatchState;
+      let cursorCycleNumber: number;
+      let cursorTeams: [typeof DEMO_TEAMS[0], typeof DEMO_TEAMS[1]];
+      let cursorTitle: string;
+
+      if (lastStaged) {
+        cursorState = JSON.parse(JSON.stringify(lastStaged.nextState));
+        cursorCycleNumber = lastStaged.cycleNumber;
+        cursorTeams = lastStaged.teams as [typeof DEMO_TEAMS[0], typeof DEMO_TEAMS[1]];
+        cursorTitle = lastStaged.title;
+      } else {
+        const match = await this.ensureMatchExists(matchId);
+        const plain = match.toObject();
+        cursorState = {
+          matchId: plain.matchId,
+          matchCycleId: plain.currentCycleId,
+          oversPerInnings: plain.oversPerInnings,
+          status: plain.status,
+          currentInnings: plain.currentInnings,
+          target: plain.target,
+          resultText: plain.resultText,
+          teams: plain.teams,
+          innings: plain.innings
+        };
+        cursorCycleNumber = plain.cycleNumber;
+        cursorTeams = plain.teams as [typeof DEMO_TEAMS[0], typeof DEMO_TEAMS[1]];
+        cursorTitle = plain.title;
+      }
+
+      const drafts: Array<{
+        draftId: string;
+        draftOrder: number;
+        matchCycleId: string;
+        cycleNumber: number;
+        teams: [typeof DEMO_TEAMS[0], typeof DEMO_TEAMS[1]];
+        title: string;
+        outcome: BallOutcome;
+        deliveryData: Record<string, any>;
+        nextState: EngineMatchState;
+        overCompleted: boolean;
+        completedOverNumber: number | null;
+        completedOverInnings: 1 | 2 | null;
+        inningsCompleted: boolean;
+        matchCompleted: boolean;
+      }> = [];
+
+      const batchInputs: BatchDeliveryInput[] = [];
+
+      for (let i = 0; i < batchSize; i++) {
+        // Handle seamless match cycle rollover inside private simulation
+        if (cursorState.status === 'completed') {
+          cursorCycleNumber += 1;
+          const nextCycleId = `${matchId}-cycle-${cursorCycleNumber}-${Date.now()}-${i}`;
+          cursorTeams =
+            cursorCycleNumber % 2 === 0
+              ? [DEMO_TEAMS[1], DEMO_TEAMS[0]]
+              : [DEMO_TEAMS[0], DEMO_TEAMS[1]];
+          cursorTitle = `${cursorTeams[0].name} vs ${cursorTeams[1].name}`;
+          cursorState = {
+            matchId,
+            matchCycleId: nextCycleId,
+            oversPerInnings: cursorState.oversPerInnings,
+            status: 'live',
+            currentInnings: 1,
+            target: null,
+            resultText: null,
+            teams: cursorTeams,
+            innings: [createInitialInnings(1, cursorTeams[0], cursorTeams[1]), null]
+          };
+        }
+
+        const outcome = generateBallOutcome();
+        const draftId = `draft-${crypto.randomUUID()}`;
+        const result = applyBallOutcome(cursorState, outcome, 0, new Date());
+
+        drafts.push({
+          draftId,
+          draftOrder: nextDraftOrder++,
+          matchCycleId: cursorState.matchCycleId,
+          cycleNumber: cursorCycleNumber,
+          teams: JSON.parse(JSON.stringify(cursorTeams)),
+          title: cursorTitle,
+          outcome,
+          deliveryData: JSON.parse(JSON.stringify(result.delivery)),
+          nextState: result.nextState,
+          overCompleted: result.overCompleted,
+          completedOverNumber: result.completedOverNumber,
+          completedOverInnings: result.completedOverInnings,
+          inningsCompleted: result.inningsCompleted,
+          matchCompleted: result.matchCompleted
+        });
+
+        batchInputs.push({
+          draftId,
+          delivery: {
+            oversDisplay: result.delivery.oversDisplay,
+            bowler: result.delivery.bowler,
+            striker: result.delivery.striker,
+            extraType: result.delivery.extraType,
+            extraRuns: result.delivery.extraRuns,
+            runsBat: result.delivery.runsBat,
+            totalRuns: result.delivery.totalRuns,
+            isWicket: result.delivery.isWicket,
+            wicketType: result.delivery.wicketType,
+            inningsRuns: result.delivery.inningsRuns,
+            inningsWickets: result.delivery.inningsWickets
+          }
+        });
+
+        cursorState = result.nextState;
+      }
+
+      const batchResult = await generateBatchCommentary(batchInputs);
+      const commentaryById = new Map(batchResult.results.map((r) => [r.draftId, r]));
+
+      const docs = drafts.map((d) => {
+        const comm = commentaryById.get(d.draftId);
+        return {
+          matchId,
+          draftId: d.draftId,
+          draftOrder: d.draftOrder,
+          matchCycleId: d.matchCycleId,
+          cycleNumber: d.cycleNumber,
+          teams: d.teams,
+          title: d.title,
+          outcome: d.outcome,
+          deliveryData: d.deliveryData,
+          nextState: d.nextState,
+          overCompleted: d.overCompleted,
+          completedOverNumber: d.completedOverNumber,
+          completedOverInnings: d.completedOverInnings,
+          inningsCompleted: d.inningsCompleted,
+          matchCompleted: d.matchCompleted,
+          commentary: comm?.commentary ?? '',
+          commentarySource: comm?.source ?? 'fallback',
+          commentaryModel: comm?.model ?? 'factual-fallback',
+          commentaryError: comm?.errorMessage ?? null
+        };
+      });
+
+      await PrivateStagedDeliveryModel.insertMany(docs, { ordered: true });
+      return {
+        stagedCount: docs.length,
+        geminiCount: batchResult.geminiSuccessCount,
+        fallbackCount: batchResult.fallbackCount
+      };
+    } catch (err) {
+      console.error('[Simulator] Private batch refill failed:', err);
+      return { stagedCount: 0, geminiCount: 0, fallbackCount: 0 };
+    } finally {
+      this.batchRefillInFlight.delete(matchId);
+    }
+  }
+
+  private maybeTriggerBackgroundRefill(matchId: string): void {
+    const env = getEnv();
+    if (!env.geminiCommentaryEnabled || !isGeminiConfigured()) return;
+    if (this.batchRefillInFlight.has(matchId)) return;
+
+    void this.getPrivateBufferDepth(matchId).then((depth) => {
+      if (depth < env.geminiCommentaryBatchRefillAt) {
+        void this.refillPrivateBatch(matchId);
+      }
+    });
+  }
 
   /**
    * Ensures demo players (seeded once per process via bulkWrite) and the authoritative match exist in MongoDB.
@@ -202,6 +410,7 @@ export class CricketSimulatorService {
 
     this.pendingRestartAt = null;
     this.recentBallsCache.set(matchId, { cycleId: nextCycleId, balls: [] });
+    await this.clearPrivateBuffer(matchId);
 
     const summary = buildMatchSummary(
       {
@@ -227,6 +436,152 @@ export class CricketSimulatorService {
     const tStart = Date.now();
     const match = await this.ensureMatchExists(matchId);
     const dbReadMs = Date.now() - tStart;
+
+    // Peek the next privately pre-generated staged delivery (delete ONLY after public persistence succeeds
+    // so a transient write error or crash never drops a staged delivery!)
+    if (!forcedOutcome) {
+      const staged = await PrivateStagedDeliveryModel.findOne({ matchId })
+        .sort({ draftOrder: 1 })
+        .lean();
+
+      if (staged) {
+        const now = new Date();
+        // Handle seamless match cycle rollover if this staged ball starts a new cycle
+        if (staged.matchCycleId !== match.currentCycleId) {
+          await MatchCycleModel.updateOne(
+            { matchCycleId: match.currentCycleId },
+            { $set: { status: 'completed', resultText: match.resultText, endedAt: now } }
+          );
+          await MatchCycleModel.updateOne(
+            { matchCycleId: staged.matchCycleId },
+            {
+              $setOnInsert: {
+                matchCycleId: staged.matchCycleId,
+                matchId,
+                cycleNumber: staged.cycleNumber,
+                status: 'live',
+                teams: staged.teams,
+                target: null,
+                resultText: null,
+                startedAt: now
+              }
+            },
+            { upsert: true }
+          );
+          match.currentCycleId = staged.matchCycleId;
+          match.cycleNumber = staged.cycleNumber;
+          match.teams = staged.teams as any;
+          match.title = staged.title;
+          match.markModified('teams');
+          this.recentBallsCache.set(matchId, { cycleId: staged.matchCycleId, balls: [] });
+        }
+
+        const seq = await nextMatchSeq(matchId);
+        const deliveryToSave = {
+          ...staged.deliveryData,
+          matchId,
+          matchCycleId: staged.matchCycleId,
+          seq,
+          commentary: staged.commentary,
+          commentarySource: staged.commentarySource,
+          timestamp: now,
+          serverTimestamp: now.getTime()
+        };
+
+        const tWrite = Date.now();
+        const nextState = staged.nextState as unknown as EngineMatchState;
+        match.status = nextState.status;
+        match.currentInnings = nextState.currentInnings;
+        match.target = nextState.target;
+        match.resultText = nextState.resultText;
+        match.lastSeq = seq;
+        match.innings = nextState.innings;
+        match.markModified('innings');
+
+        const [deliveryDoc] = await Promise.all([
+          DeliveryModel.create(deliveryToSave),
+          AiCommentaryModel.updateOne(
+            { matchId, seq },
+            {
+              $setOnInsert: {
+                matchId,
+                matchCycleId: staged.matchCycleId,
+                seq,
+                commentary: staged.commentary,
+                source: staged.commentarySource,
+                model: staged.commentaryModel,
+                attempts: 1,
+                latencyMs: 0,
+                errorMessage: staged.commentaryError
+              }
+            },
+            { upsert: true }
+          ),
+          match.save()
+        ]);
+        // Now safely delete the staged record strictly AFTER public persistence committed!
+        await PrivateStagedDeliveryModel.deleteOne({ _id: staged._id });
+        const dbWriteMs = Date.now() - tWrite;
+
+        const payload = toDeliveryPayload(deliveryDoc);
+        let cached = this.recentBallsCache.get(matchId);
+        if (!cached || cached.cycleId !== match.currentCycleId) {
+          cached = { cycleId: match.currentCycleId, balls: [] };
+          this.recentBallsCache.set(matchId, cached);
+        }
+        cached.balls.push(payload);
+        if (cached.balls.length > 18) cached.balls.shift();
+
+        const summary = buildMatchSummary(
+          { ...match.toObject(), updatedAt: match.updatedAt ?? now } as any,
+          [...cached.balls]
+        );
+
+        const tBroadcast = Date.now();
+        wsHub.broadcastBall(matchId, payload);
+        wsHub.broadcast(matchId, { type: 'match_state', match: summary });
+        const broadcastMs = Date.now() - tBroadcast;
+
+        const tSettle = Date.now();
+        if (staged.matchCompleted) {
+          this.pendingRestartAt = Date.now() + 5000;
+          await MatchCycleModel.updateOne(
+            { matchCycleId: match.currentCycleId },
+            { $set: { status: 'completed', target: match.target, resultText: match.resultText, endedAt: now } }
+          );
+        }
+        if (staged.overCompleted && staged.completedOverNumber !== null && staged.completedOverInnings !== null) {
+          await settlePredictionsForOver({
+            matchId,
+            matchCycleId: match.currentCycleId,
+            innings: staged.completedOverInnings,
+            overNumber: staged.completedOverNumber
+          });
+          const leaderboard = await getLeaderboard(matchId, match.currentCycleId);
+          wsHub.broadcast(matchId, { type: 'leaderboard', matchId, leaderboard });
+        }
+        const settlementMs = Date.now() - tSettle;
+
+        this.lastTimings = {
+          dbReadMs,
+          engineMs: 0,
+          dbWriteMs,
+          broadcastMs,
+          settlementMs,
+          totalMs: Date.now() - tStart,
+          overCompleted: staged.overCompleted,
+          inningsCompleted: staged.inningsCompleted,
+          matchCompleted: staged.matchCompleted
+        };
+
+        this.maybeTriggerBackgroundRefill(matchId);
+        return { delivery: payload, match: summary };
+      }
+
+      // Buffer empty -> record exhaustion event and trigger non-blocking refill
+      this.bufferExhaustionEvents += 1;
+      this.maybeTriggerBackgroundRefill(matchId);
+    }
 
     if (match.status === 'completed') {
       await this.resetMatchCycle(matchId);
@@ -374,18 +729,22 @@ export class CricketSimulatorService {
 
   /**
    * Starts the always-running background simulation loop (continues even with 0 viewers).
+   * Uses a drift-compensated setTimeout scheduler instead of setInterval so a slightly
+   * slow DB round-trip never silently skips an entire 2.5s tick into a 5s gap.
    */
   async startLoop(): Promise<void> {
     const env = getEnv();
-    if (!env.simulationEnabled || this.timer) return;
+    if (!env.simulationEnabled || this.loopRunning) return;
 
     const matchId = env.simulationMatchId;
     await this.ensureMatchExists(matchId);
 
     const intervalMs = Math.min(2800, Math.max(1000, env.simulationIntervalMs));
+    this.loopRunning = true;
 
     const runTick = async () => {
-      if (this.isTicking) return;
+      if (!this.loopRunning || this.isTicking) return;
+      const tickStart = Date.now();
       this.isTicking = true;
       try {
         const hasLease = await this.acquireLease(matchId);
@@ -407,19 +766,23 @@ export class CricketSimulatorService {
         console.error('[Simulator] Tick error:', err);
       } finally {
         this.isTicking = false;
+        if (this.loopRunning) {
+          const elapsed = Date.now() - tickStart;
+          const nextDelay = Math.max(50, intervalMs - elapsed);
+          this.timer = setTimeout(() => {
+            void runTick();
+          }, nextDelay);
+        }
       }
     };
 
-    // Trigger first tick promptly on startup, then run on interval
     void runTick();
-    this.timer = setInterval(() => {
-      void runTick();
-    }, intervalMs);
   }
 
   async stopLoop(): Promise<void> {
+    this.loopRunning = false;
     if (this.timer) {
-      clearInterval(this.timer);
+      clearTimeout(this.timer);
       this.timer = null;
     }
     await this.releaseLease(getEnv().simulationMatchId);
