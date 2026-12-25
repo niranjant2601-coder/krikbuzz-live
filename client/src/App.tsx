@@ -132,7 +132,7 @@ export default function App() {
           })}
         </div>
 
-        {/* Tab panels */}
+        {/* Tab panels — AskMatchPanel stays mounted (hidden via CSS) so tab switches never wipe Q&A history */}
         {activeTab === 'live' && (
           <div className="grid gap-4 lg:grid-cols-[1.25fr_1fr]" role="tabpanel" aria-label="Commentary and Fan Chat">
             <CommentaryFeed balls={balls} loading={initialLoading} />
@@ -151,11 +151,27 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === 'ask' && (
-          <div role="tabpanel" aria-label="Ask the Match">
-            <AskMatchPanel matchId={DEMO_MATCH_ID} />
-          </div>
-        )}
+        <div
+          role="tabpanel"
+          aria-label="Ask the Match"
+          className={activeTab === 'ask' ? '' : 'hidden'}
+        >
+          <AskMatchPanel
+            matchId={DEMO_MATCH_ID}
+            matchCycleId={match?.matchCycleId ?? null}
+            currentSnapshotLabel={
+              match
+                ? (() => {
+                    const activeInn =
+                      match.currentInnings === 2 && match.innings[1]
+                        ? match.innings[1]
+                        : match.innings[0];
+                    return `Inn ${match.currentInnings} · ${activeInn.runs}/${activeInn.wickets} (${activeInn.overs})`;
+                  })()
+                : null
+            }
+          />
+        </div>
       </main>
 
       <footer className="mt-8 border-t border-slate-800/70 bg-navy-950/80 py-4 text-center text-[11px] text-slate-500">

@@ -165,15 +165,19 @@ export class MatchWebSocketHub {
       let replayedCount = 0;
 
       if (sinceSeq !== null) {
-        const missedDocs = await DeliveryModel.find({
+        // Stream missed deliveries via a MongoDB cursor so even large replays use bounded server memory
+        const cursor = DeliveryModel.find({
           matchId: client.matchId,
           seq: { $gt: sinceSeq }
         })
           .sort({ seq: 1 })
-          .lean();
+          .cursor({ batchSize: 100 });
 
-        for (const doc of missedDocs) {
-          if (client.ws.readyState !== WebSocket.OPEN) return;
+        for await (const doc of cursor) {
+          if (client.ws.readyState !== WebSocket.OPEN) {
+            await cursor.close();
+            return;
+          }
           const payload = toDeliveryPayload(doc);
           if (payload.seq > client.lastSentSeq) {
             this.safeSend(client.ws, { type: 'ball', ...payload });

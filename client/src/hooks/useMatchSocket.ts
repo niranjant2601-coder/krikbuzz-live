@@ -59,26 +59,40 @@ export function useMatchSocket(matchId: string): UseMatchSocketResult {
   const mergeBall = useCallback((ball: DeliveryPayload) => {
     if (seenSeqRef.current.has(ball.seq)) return;
 
-    // Detect any unexpected sequence gap and trigger background catch-up via REST
+    // Detect any unexpected sequence gap and trigger paginated REST catch-up (handles >120 missed balls)
     if (lastSeqRef.current > 0 && ball.seq > lastSeqRef.current + 1) {
-      const gapFrom = lastSeqRef.current;
-      void api
-        .getBalls(ball.matchId, gapFrom)
-        .then((res) => {
-          setBalls((prev) => {
-            const bySeq = new Map<number, DeliveryPayload>();
-            for (const b of prev) bySeq.set(b.seq, b);
+      const gapTarget = ball.seq;
+      const startCursor = lastSeqRef.current;
+      void (async () => {
+        try {
+          let cursor = startCursor;
+          const pageSize = 200;
+          const recovered: DeliveryPayload[] = [];
+          while (cursor < gapTarget - 1) {
+            const res = await api.getBalls(ball.matchId, cursor, { limit: pageSize });
+            if (res.balls.length === 0) break;
             for (const b of res.balls) {
               seenSeqRef.current.add(b.seq);
-              bySeq.set(b.seq, b);
+              recovered.push(b);
             }
-            const merged = Array.from(bySeq.values()).sort((a, b) => b.seq - a.seq);
-            return merged.slice(0, 120);
-          });
-        })
-        .catch(() => {
+            const nextCursor = res.balls[res.balls.length - 1].seq;
+            if (nextCursor <= cursor || res.balls.length < pageSize) break;
+            cursor = nextCursor;
+          }
+          if (recovered.length > 0 && !unmountedRef.current) {
+            setBalls((prev) => {
+              const bySeq = new Map<number, DeliveryPayload>();
+              for (const b of prev) bySeq.set(b.seq, b);
+              for (const b of recovered) bySeq.set(b.seq, b);
+              return Array.from(bySeq.values())
+                .sort((a, b) => b.seq - a.seq)
+                .slice(0, 120);
+            });
+          }
+        } catch {
           // Will be recovered on next reconnect
-        });
+        }
+      })();
     }
 
     seenSeqRef.current.add(ball.seq);
@@ -214,10 +228,10 @@ export function useMatchSocket(matchId: string): UseMatchSocketResult {
     setInitialLoading(true);
     setError(null);
 
-    // Load initial REST state in parallel, then attach WebSocket
+    // Load initial REST state in parallel (bounded to latest 120 balls for long-term scalability), then attach WebSocket
     Promise.all([
       api.getMatches(),
-      api.getBalls(matchId, 0),
+      api.getRecentBalls(matchId, 120),
       api.getLeaderboard(matchId),
       api.getChatHistory(matchId)
     ])

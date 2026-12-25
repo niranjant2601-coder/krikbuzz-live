@@ -51,6 +51,9 @@ matchRouter.get(
 );
 
 // Exact contract: GET /api/matches/:id/balls?since=<seq> -> {"balls":[...]}
+// Optional query params (backward-compatible):
+// - recent=<n> (1..200): returns the latest n balls (after since, if given) in ascending seq order for fast initial load.
+// - limit=<n> (1..500): bounds ascending cursor page size for large reconnect replays.
 matchRouter.get(
   '/:id/balls',
   asyncHandler(async (req, res) => {
@@ -70,12 +73,48 @@ matchRouter.get(
       sinceSeq = parsed;
     }
 
-    const docs = await DeliveryModel.find({
+    const rawRecent = req.query.recent;
+    let recentCount: number | null = null;
+    if (typeof rawRecent === 'string' && rawRecent.trim() !== '') {
+      const parsed = Number.parseInt(rawRecent, 10);
+      if (!Number.isFinite(parsed) || parsed < 1 || parsed > 200) {
+        throw new AppError(400, 'Query parameter "recent" must be an integer between 1 and 200.');
+      }
+      recentCount = parsed;
+    }
+
+    const rawLimit = req.query.limit;
+    let limitCount: number | null = null;
+    if (typeof rawLimit === 'string' && rawLimit.trim() !== '') {
+      const parsed = Number.parseInt(rawLimit, 10);
+      if (!Number.isFinite(parsed) || parsed < 1 || parsed > 500) {
+        throw new AppError(400, 'Query parameter "limit" must be an integer between 1 and 500.');
+      }
+      limitCount = parsed;
+    }
+
+    const filter = {
       matchId,
       seq: { $gt: sinceSeq }
-    })
-      .sort({ seq: 1 })
-      .lean();
+    };
+
+    let docs;
+    if (recentCount !== null) {
+      docs = await DeliveryModel.find(filter)
+        .sort({ seq: -1 })
+        .limit(recentCount)
+        .lean();
+      docs.reverse();
+    } else if (limitCount !== null) {
+      docs = await DeliveryModel.find(filter)
+        .sort({ seq: 1 })
+        .limit(limitCount)
+        .lean();
+    } else {
+      docs = await DeliveryModel.find(filter)
+        .sort({ seq: 1 })
+        .lean();
+    }
 
     res.status(200).json({
       balls: docs.map(toDeliveryPayload)

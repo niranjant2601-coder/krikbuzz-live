@@ -2,6 +2,10 @@
 
 Built for the **India AI Open – AccioJob Round 2 (Full Stack Developer)** challenge.
 
+- **Live Website:** https://krikbuzz-live-tbc2.onrender.com
+- **GitHub Repository:** https://github.com/niranjant2601-coder/krikbuzz-live
+- **Docs:** [ARCHITECTURE.md](./ARCHITECTURE.md) · [REQUIREMENTS.md](./REQUIREMENTS.md) · [TEST_REPORT.md](./TEST_REPORT.md) · [AI_USAGE.md](./AI_USAGE.md) · [Deployment Guide](./docs/DEPLOYMENT.md) · [Interview Prep](./INTERVIEW_PREPARATION.md)
+
 Krikbuzz Live is a production-quality, real-time T20 cricket match centre featuring a continuous server-authoritative demo match, sub-second native WebSocket broadcasting with race-free reconnection replay, over-based predictions with a live leaderboard, AI-moderated fan chat with rolling rate limiting, non-blocking Gemini single-ball commentary, and a grounded **Ask the Match** assistant.
 
 ---
@@ -104,6 +108,13 @@ npm run build
 npm start
 ```
 
+### 7. Docker Build & Run
+```bash
+docker build -t krikbuzz-live .
+docker run -p 5000:5000 --env-file .env krikbuzz-live
+```
+Open `http://localhost:5000` (single container serves the REST API, WebSocket hub, and built React app).
+
 ---
 
 ## Root Scripts
@@ -118,15 +129,16 @@ npm start
 | `npm run typecheck` | TypeScript check across all workspaces |
 | `npm run lint` | ESLint across `shared`, `server`, `client`, and `tests` |
 | `npm test` | Run full Vitest suite (unit, API, WS integration, 50-client load test) |
+| `npm run test:e2e` | Run Playwright end-to-end browser tests |
 
 ---
 
-## Test Account Setup
+## Evaluator Access & Test Account Setup
 
-No hardcoded credentials are stored in source code. Configure your local/deployed test accounts in `.env` and run `npm run seed:admin`:
-- Admin: `ADMIN_EMAIL` / `ADMIN_PASSWORD` (created with `role: "admin"`)
-- Optional demo fan: `DEMO_FAN_EMAIL` / `DEMO_FAN_PASSWORD` (created with `role: "fan"`)
-- Any visitor can also register a `fan` account directly via the UI or `POST /api/auth/signup`.
+- **On the live site (https://krikbuzz-live-tbc2.onrender.com):** Click **Join free** to register your own **fan** account (email, password >= 8 chars, display name). You can immediately place predictions, view the leaderboard, send moderated fan chat messages, and query **Ask the Match**. Public registration always assigns `role: "fan"` (never `admin`). No pre-seeded shared evaluator password is published in this repository.
+- **For local / self-hosted admin testing:** No hardcoded credentials are stored in source code. Configure `ADMIN_EMAIL` / `ADMIN_PASSWORD` (and optional `DEMO_FAN_EMAIL` / `DEMO_FAN_PASSWORD`) in your local `.env` and run `npm run seed:admin`.
+  - Admin: `ADMIN_EMAIL` / `ADMIN_PASSWORD` (`role: "admin"`, required for `POST /api/matches/:id/simulate`)
+  - Optional demo fan: `DEMO_FAN_EMAIL` / `DEMO_FAN_PASSWORD` (`role: "fan"`)
 
 ---
 
@@ -138,7 +150,7 @@ No hardcoded credentials are stored in source code. Configure your local/deploye
 | `POST` | `/api/auth/signup` | Public | Body `{email,password,name}` → `{"token","user"}` (`fan` only) |
 | `POST` | `/api/auth/login` | Public | Body `{email,password}` → `{"token","user"}` |
 | `GET` | `/api/matches` | Public | Returns live match list including `demo` |
-| `GET` | `/api/matches/:id/balls?since=<seq>` | Public | Returns `{"balls":[...]}` with `seq > since` asc |
+| `GET` | `/api/matches/:id/balls?since=<seq>` | Public | Returns `{"balls":[...]}` with `seq > since` asc. Optional backward-compatible `?recent=<1..200>` (latest `n` balls asc, used by initial UI load) and `?limit=<1..500>` (bounded replay pagination). |
 | `WS` | `/ws?matchId=<id>&since=<seq>` | Public | Emits `{"type":"ball","seq":<int>,...}` + ordered replay |
 | `POST` | `/api/matches/:id/predictions` | Fan/Admin | Body `{innings,over,bucket}` (`0-5`, `6-10`, `11+`) |
 | `GET` | `/api/matches/:id/leaderboard` | Public | Ranked leaderboard for current match cycle |
@@ -152,20 +164,22 @@ Supporting endpoints: `GET /api/auth/me`, `GET /api/matches/:id`, `GET /api/matc
 
 ## Feature Completion Status
 
-See [REQUIREMENTS.md](file:///c:/Users/NIRANJAN/Downloads/Krikbuzz-Live/REQUIREMENTS.md) and [TEST_REPORT.md](file:///c:/Users/NIRANJAN/Downloads/Krikbuzz-Live/TEST_REPORT.md) for full evidence:
-- **M1, M4, M5, M6.1 (11.2-min 260-ball run), M6.2, M7 (automated/Playwright):** Verified locally against real MongoDB Atlas & `gemini-3.5-flash-lite` (`53/53` Vitest tests, `4/4` Playwright E2E tests across 7 viewports).
-- **M2.1 & M3.4 Timing SLAs:** **PARTIAL** — local 50-client WS load test passed (`max 26 ms`, `0` missing/dup/ooo), while the remote home-laptop → Atlas M0 260-ball run saw `1/259` tick interval at `3,143 ms` and `3/260` WS frames `> 1,000 ms` (`max 2,418 ms`, `broadcastMs: 1 ms`). Must be re-verified on the deployed server co-located in the same region as Atlas.
-- **G1, G2 & Bonus:** Intentionally deferred pending approval after mandatory requirements deployment.
+See [REQUIREMENTS.md](./REQUIREMENTS.md) and [TEST_REPORT.md](./TEST_REPORT.md) for full evidence:
+- **M1, M4, M5, M6.1, M6.2, M7 (automated/Playwright):** Implemented and verified against MongoDB Atlas & `gemini-3.5-flash-lite` (plus live Render deployment audit). Local hardening updates include bounded initial ball loading (`?recent=120`), streaming WS cursor replay, per-cycle `AskMatchPanel` reset with snapshot labels, and `AuthModal` keyboard focus trapping.
+- **M2.1 & M3.4 Timing SLAs:** **PARTIAL** — local 50-client WS load tests pass well under limits (`0` missing/dup/ooo, `0` violations), and a live Render sample showed max interval `2,662 ms` (`0 > 3s`), while the earlier home-laptop → remote Atlas 260-ball run saw `1/259` tick interval at `3,143 ms` and `3/260` WS frames `> 1,000 ms` (`max 2,418 ms`). Live Render one-way WS latency could not be NTP-verified from the local clock (`+7.9s` skew).
+- **M7.3 Manual Screen Reader:** Automated keyboard/focus/ARIA checks pass; manual NVDA/VoiceOver pass is `NOT VERIFIED`.
+- **G1, G2 & Bonus:** Intentionally deferred pending mandatory scope completion.
 
 ---
 
 ## Deployment & Known Limitations
 
-Full instructions: [docs/DEPLOYMENT.md](file:///c:/Users/NIRANJAN/Downloads/Krikbuzz-Live/docs/DEPLOYMENT.md).
+Full instructions: [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md).
 
 **Honest Limitations:**
 1. **Free-tier Gemini quota ceiling:** At 120 deliveries/call, continuous commentary uses ~`288` RPD out of `500` RPD, leaving ~`212` RPD for Chat Moderation & Ask the Match. Heavy concurrent evaluation traffic can still exhaust free-tier RPD; `AiQuotaUsage` enforces a hard `300` RPD cap and falls back honestly to labeled `factual-fallback`.
 2. **Fail-closed chat moderation:** When `GEMINI_API_KEY` is missing or unreachable, chat safely returns HTTP `503` rather than letting unmoderated text through.
-3. **Single-node WebSocket state & rate limiter:** Designed cleanly for a single always-on Node instance (handles 50+ concurrent clients in milliseconds). Multi-instance scaling requires Redis Pub/Sub and distributed rate limiting (see `ARCHITECTURE.md`).
-4. **Public deployment & 24h soak pending:** Application is verified locally against live Atlas & Gemini, but public hosting deployment, same-region timing re-verification, and a 24-hour unattended soak test have not yet been executed.
-5. **Render free-tier sleep:** Render's `free` plan sleeps after 15 minutes idle, which pauses continuous simulation until woken. An always-on plan or keep-alive ping is required for continuous availability through January 31, 2027.
+3. **Single-node WebSocket state & rate limiter:** Designed cleanly for a single always-on Node instance (handles 50+ concurrent clients in milliseconds). Multi-instance scaling requires Redis Pub/Sub and distributed rate limiting (see [ARCHITECTURE.md](./ARCHITECTURE.md)).
+4. **Render free-tier sleep:** Render's `free` plan sleeps after 15 minutes idle, which pauses continuous simulation until woken (30–60s cold start). An always-on plan or keep-alive ping is required for continuous 24/7 operation through January 31, 2027.
+5. **MongoDB Atlas M0 (512 MB) storage growth:** At 24/7 continuous play (`34,560` balls/day, zero automatic deletion), projected data + index storage exceeds `512 MB` in **~15–30 days** (~`1.0 GB` compressed / `1.77 GB` logical over 37 days through Jan 31, 2027). See the storage sustainability assessment in [TEST_REPORT.md](./TEST_REPORT.md).
+6. **24-hour soak & manual screen-reader test:** An ~11.2-minute continuous run (`260/260` genuine Gemini) and live Render spot-checks passed, but a 24-hour unattended soak and manual NVDA/VoiceOver session have not been run.

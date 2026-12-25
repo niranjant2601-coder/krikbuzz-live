@@ -42,7 +42,12 @@ The Express server automatically serves the built React app from `client/dist/` 
    - `JWT_SECRET` = strong random secret (e.g. `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`)
    - `CORS_ORIGIN` = `https://<your-service>.onrender.com`
    - `GEMINI_API_KEY` = your Gemini API key
-   - `GEMINI_MODEL` = `gemini-2.5-flash`
+   - `GEMINI_MODEL` = `gemini-3.5-flash-lite`
+   - `GEMINI_COMMENTARY_ENABLED` = `true`
+   - `GEMINI_COMMENTARY_BATCH_SIZE` = `120`
+   - `GEMINI_COMMENTARY_BATCH_REFILL_AT` = `30`
+   - `GEMINI_COMMENTARY_DAILY_BUDGET` = `300`
+   - `GEMINI_BATCH_TIMEOUT_MS` = `45000`
    - `SIMULATION_ENABLED` = `true`
    - `SIMULATION_INTERVAL_MS` = `2500`
    - `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` (optional, for running `seed:admin`)
@@ -75,15 +80,18 @@ At 1 ball every **2.5 seconds**, the simulator generates:
 - `1,440` balls / hour
 - `34,560` balls / day
 
-If Gemini commentary runs on every single ball continuously:
-- Free-tier Gemini keys (which have daily request caps, e.g., RPD limits) **will** hit quota limits during 24/7 operation.
-- When Gemini returns `429` or times out, Krikbuzz Live:
-  1. Never stalls the live scoreboard (async background queue).
+With **120-delivery private batch pre-generation** (`GEMINI_COMMENTARY_BATCH_SIZE=120`):
+- Continuous commentary makes **`288` Gemini API calls/day** (`34,560 ÷ 120`), comfortably below the `GEMINI_COMMENTARY_DAILY_BUDGET=300` hard cap persisted in MongoDB (`AiQuotaUsage`).
+- That leaves **`212` requests/day** on a 500 RPD free tier for **Chat Moderation** and **Ask the Match**.
+- When Gemini returns `429`, times out, or hits the daily commentary budget, Krikbuzz Live:
+  1. Never stalls the live scoreboard (async background refill).
   2. Logs the failure and falls back to clearly labeled factual commentary (`commentarySource: "fallback"`).
   3. Never counts fallback lines as Gemini successes (visible at `GET /api/ai/status`).
-- For long-term unattended hosting until **January 31, 2027**, either:
-  - Enable paid billing with a strict spend cap on Google AI Studio, or
-  - Set `GEMINI_COMMENTARY_ENABLED=false` during idle windows and enable it during evaluation windows (Ask the Match and Chat Moderation stay live whenever `GEMINI_API_KEY` is active).
+- If heavy evaluator traffic exceeds free-tier daily quota, either set `GEMINI_COMMENTARY_ENABLED=false` temporarily (Ask the Match and Chat Moderation stay live whenever `GEMINI_API_KEY` is active) or upgrade API tier voluntarily.
+
+## MongoDB Atlas Free Tier (512 MB) Storage Note
+
+Continuous simulation generates ~`34,560` `Delivery` and `AiCommentary` documents per day. Because no automatic TTL deletion is enabled (historical data is preserved), long-term unattended operation through **January 31, 2027** requires monitoring Atlas storage usage (see the Storage Sustainability section in `TEST_REPORT.md`).
 
 ---
 
@@ -92,7 +100,7 @@ If Gemini commentary runs on every single ball continuously:
 - [ ] Open live URL in an **incognito window** — scoreboard loads and updates live every ~2.5s.
 - [ ] `GET /api/health` returns `{"status":"ok"}`.
 - [ ] `GET /api/matches` returns match `demo`.
-- [ ] `GET /api/matches/demo/balls?since=0` returns ascending deliveries.
+- [ ] `GET /api/matches/demo/balls?since=0` returns ascending deliveries (and `?recent=120` returns the latest 120).
 - [ ] `wss://<domain>/ws?matchId=demo&since=<seq>` connects and replays missed balls.
 - [ ] Signup creates a `fan` account (ignores `role: "admin"`).
 - [ ] Fan calling `POST /api/matches/demo/simulate` gets `403`.

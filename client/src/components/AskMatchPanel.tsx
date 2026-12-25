@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Bot, Loader2, Send, ShieldCheck } from 'lucide-react';
 import { api } from '../lib/api.js';
 
@@ -8,6 +8,13 @@ interface AskEntry {
   answer: string;
   provider: string;
   refused: boolean;
+  snapshotLabel: string;
+}
+
+interface AskMatchPanelProps {
+  matchId: string;
+  matchCycleId?: string | null;
+  currentSnapshotLabel?: string | null;
 }
 
 const SUGGESTIONS = [
@@ -19,35 +26,75 @@ const SUGGESTIONS = [
   'What is the current run rate?'
 ];
 
-export function AskMatchPanel({ matchId }: { matchId: string }) {
+export function AskMatchPanel({
+  matchId,
+  matchCycleId = null,
+  currentSnapshotLabel = null
+}: AskMatchPanelProps) {
   const [question, setQuestion] = useState('');
   const [loading, setLoading] = useState(false);
   const [history, setHistory] = useState<AskEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [cycleResetNotice, setCycleResetNotice] = useState(false);
+
+  const activeCycleRef = useRef<string | null>(matchCycleId);
+  const activeReqIdRef = useRef<number>(0);
+
+  // Clear stale answers ONLY when a new match cycle genuinely starts (never on delivery ticks or tab switches)
+  useEffect(() => {
+    const prevCycle = activeCycleRef.current;
+    activeCycleRef.current = matchCycleId;
+
+    if (prevCycle && matchCycleId && prevCycle !== matchCycleId) {
+      activeReqIdRef.current += 1; // Invalidate any in-flight request from previous cycle
+      setHistory([]);
+      setLoading(false);
+      setError(null);
+      setCycleResetNotice(true);
+    }
+  }, [matchCycleId]);
 
   const ask = async (q: string) => {
     const clean = q.trim();
     if (!clean || loading) return;
 
+    const requestCycleId = activeCycleRef.current;
+    const requestId = ++activeReqIdRef.current;
+    const askedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const snapshotLabel = currentSnapshotLabel
+      ? `Snapshot ${askedAt} · ${currentSnapshotLabel}`
+      : `Snapshot ${askedAt}`;
+
     setLoading(true);
     setError(null);
+    setCycleResetNotice(false);
     try {
       const res = await api.askMatch(matchId, clean);
+      // Ignore delayed response if a new match cycle began while waiting
+      if (requestId !== activeReqIdRef.current || requestCycleId !== activeCycleRef.current) {
+        return;
+      }
       setHistory((prev) => [
         {
-          id: `${Date.now()}`,
+          id: `${Date.now()}-${requestId}`,
           question: clean,
           answer: res.answer,
           provider: res.provider,
-          refused: res.refused
+          refused: res.refused,
+          snapshotLabel
         },
         ...prev
       ]);
       setQuestion('');
     } catch (err) {
+      if (requestId !== activeReqIdRef.current || requestCycleId !== activeCycleRef.current) {
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Unable to ask match right now.');
     } finally {
-      setLoading(false);
+      if (requestId === activeReqIdRef.current && requestCycleId === activeCycleRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -117,6 +164,12 @@ export function AskMatchPanel({ matchId }: { matchId: string }) {
         </p>
       )}
 
+      {cycleResetNotice && (
+        <p role="status" className="mt-3 rounded-xl border border-sky-500/30 bg-sky-500/10 p-3 text-xs text-sky-200">
+          A new match cycle has started. Previous match Q&amp;A was cleared so answers always reflect the current match.
+        </p>
+      )}
+
       <div className="mt-4 space-y-2.5">
         {history.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-800 p-6 text-center text-xs text-slate-500">
@@ -130,7 +183,7 @@ export function AskMatchPanel({ matchId }: { matchId: string }) {
             >
               <p className="text-xs font-semibold text-emerald-300">{item.question}</p>
               <p className="mt-1.5 text-xs leading-relaxed text-slate-100">{item.answer}</p>
-              <div className="mt-2 flex items-center gap-2 text-[10px] text-slate-500">
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px] text-slate-500">
                 <span className="rounded bg-navy-800 px-1.5 py-0.5 font-semibold text-slate-300">
                   {item.refused
                     ? 'Grounded refusal'
@@ -138,6 +191,7 @@ export function AskMatchPanel({ matchId }: { matchId: string }) {
                       ? 'Gemini (verified facts)'
                       : 'Deterministic DB stats'}
                 </span>
+                <span className="tabular-nums text-slate-400">{item.snapshotLabel}</span>
               </div>
             </article>
           ))

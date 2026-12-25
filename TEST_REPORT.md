@@ -192,7 +192,7 @@ Executed using an isolated test match (`m4-verify-<runId>`), 3 independent fan a
 
 ## 9. M7 Playwright Browser E2E, Responsive & Accessibility Verification
 
-Installed `@playwright/test` + Chromium and added reusable test suite [m7-browser.spec.ts](file:///c:/Users/NIRANJAN/Downloads/Krikbuzz-Live/tests/e2e/m7-browser.spec.ts) (`npm run test:e2e`).
+Installed `@playwright/test` + Chromium and added reusable test suite [m7-browser.spec.ts](./tests/e2e/m7-browser.spec.ts) (`npm run test:e2e`).
 
 - **Result:** **`4 passed (17.5s)`** against live `http://localhost:5173` + MongoDB Atlas.
 - **Console / Page Errors:** `0` console errors, `0` unhandled page errors.
@@ -380,7 +380,7 @@ Ran **both** fixes together (compact `"1".."120"` IDs + `maxOutputTokens: 16384`
 
 ## 15. Controlled Playwright E2E Flows & Persistence Safety Hardening
 
-Added [m7-flows.spec.ts](file:///c:/Users/NIRANJAN/Downloads/Krikbuzz-Live/tests/e2e/m7-flows.spec.ts) (self-contained ephemeral server + `MongoMemoryServer` + deterministic AI mocks — **0 Gemini quota used**).
+Added [m7-flows.spec.ts](./tests/e2e/m7-flows.spec.ts) (self-contained ephemeral server + `MongoMemoryServer` + deterministic AI mocks — **0 Gemini quota used**).
 
 - **Result:** **`3 passed (13.3s)`**:
   1. Chat submit (`201`), abusive `422` rejection alert (never displayed in chat log), and `429` rate-limit alert in browser UI.
@@ -402,7 +402,80 @@ Added [m7-flows.spec.ts](file:///c:/Users/NIRANJAN/Downloads/Krikbuzz-Live/tests
 
 | Area | Status | Reason |
 |---|---|---|
-| Public deployment & same-region Atlas timing check | NOT VERIFIED | Must deploy to a persistent Node/WS host in the same region as Atlas and re-verify `< 3s` tick & `< 1s` WS latency on the public URL in an incognito window. |
-| 24-hour unattended continuous soak test | NOT VERIFIED | Verified ~11.2 min (`260` deliveries, `3` batches, `260/260` genuine Gemini). |
-| Manual screen-reader test (NVDA/VoiceOver) | NOT VERIFIED | Automated ARIA/keyboard checks passed; real assistive-tech session not executed. |
-| Git commit & push | Pending user approval | Existing commit `12e4867` preserved untouched; new changes remain uncommitted in working tree. |
+| Live deployment & audit (`https://krikbuzz-live-tbc2.onrender.com`) | Verified (with caveats) | Health `200`, `2,176` seq live, `9/9` Gemini commentary sample, CORS/security headers/auth `401`/Ask refusals passed; current local hardening fixes are **uncommitted and not yet redeployed**. |
+| Same-region NTP-synced live WS latency | NOT VERIFIED | Local laptop clock was `+7,910 ms` ahead of Render NTP `Date`, so exact one-way live Render WS latency could not be verified externally. |
+| 24-hour unattended continuous soak test | NOT VERIFIED | Verified ~11.2 min (`260` deliveries, `3` batches, `260/260` genuine Gemini) and live Render spot-checks (`2,760` Gemini lines, `0` fallback). |
+| Manual screen-reader test (NVDA/VoiceOver) | NOT VERIFIED | Automated ARIA/keyboard/focus-trap checks passed; real assistive-tech session not executed. |
+| Render free-tier sleep & Atlas M0 512 MB storage (through Jan 31, 2027) | PARTIAL | Render `free` sleeps after 15 min idle; Atlas M0 `512 MB` projects ~`1,018.68 MB` est. disk / `1,773.24 MB` logical over 37 days of 24/7 play (`34,560` balls/day). |
+| Genuine Git history across >= 5 days (`SUB.2`) | FAIL | Repo created `2026-12-24`; deadline `2026-12-27` (max 4 calendar days possible; 2 commits pushed across Dec 24 & Dec 25). Never backdated. |
+| Docker local build | NOT VERIFIED | `docker` CLI is not installed on this Windows machine. |
+
+---
+
+## 17. Pre-Submission Corrections & Regression Verification (December 25, 2026)
+
+Implemented the approved local fixes without changing `.env`, production data, Git history, or consuming live Gemini quota:
+
+1. **FIX 1 (`API.3`) — Bounded initial loading & streaming WS replay:**
+   - Added optional backward-compatible `?recent=<1..200>` and `?limit=<1..500>` to `GET /api/matches/:id/balls` (`server/src/routes/match.routes.ts`). Default `?since=<seq>` contract unchanged.
+   - Replaced `.lean()` array load in `server/src/ws/hub.ts` replay with streaming Mongoose `.cursor({ batchSize: 100 })` (`cursor.close()` on early socket disconnect).
+   - Updated `client/src/hooks/useMatchSocket.ts` initial fetch to `?recent=120` and gap catch-up to paginate `?limit=200` (handles `>120` missed balls while capping UI memory at 120).
+2. **FIX 2 (`M6.2`) — `AskMatchPanel` cycle reset & delayed-response rejection:**
+   - Kept `AskMatchPanel` mounted via CSS `hidden` in `client/src/App.tsx` so tab switches preserve Q&A history.
+   - Passed `matchCycleId` and `currentSnapshotLabel`; clears history/loading/error and shows notice **only** when `matchCycleId` changes from one non-null value to another.
+   - Ignores delayed stale responses/errors from an earlier cycle and tags every answer with `Snapshot HH:MM:SS · Inn X · Y/Z (ov)`.
+3. **FIX 3 (`DOC.1`) — Documentation & broken link cleanup:**
+   - Added Live URL, GitHub URL, Docker build/run commands, safe evaluator fan-signup instructions (no invented credentials), and honest storage/sleep notes to `README.md`.
+   - Updated `docs/DEPLOYMENT.md` from `gemini-2.5-flash` to `gemini-3.5-flash-lite` and added batch env vars & quota/storage notes.
+   - Replaced all Windows `file:///` links across `README.md`, `REQUIREMENTS.md`, and `TEST_REPORT.md` with relative links.
+4. **FIX 6 — Accessibility hardening (`AuthModal.tsx`):**
+   - Focuses first `<input>` on open, traps `Tab` / `Shift+Tab` inside the modal dialog, and restores focus to trigger element on `Escape` close.
+
+### Automated Regression Results (Zero Live Gemini Quota)
+| Check | Command / Script | Result |
+|---|---|---|
+| TypeScript check | `npm run typecheck` | Exit `0` |
+| ESLint | `npm run lint` | Exit `0` (0 errors, 0 warnings) |
+| Production build | `npm run build` | Exit `0` (`dist/index.html` 1.04 kB, CSS 24.97 kB, JS 262.71 kB) |
+| Full Vitest suite | `GEMINI_API_KEY="" GEMINI_COMMENTARY_ENABLED="false" npm test` | **`13/13` files, `55/55` tests passed** (`44.11s`, incl. new `?recent=120`/`?limit=` API test & `>120` streaming WS cursor replay test) |
+| Playwright E2E flows | `npx playwright test tests/e2e/m7-flows.spec.ts` | **`5/5` passed** (`14.6s`, incl. Ask cycle reset/delayed response & `AuthModal` focus trap/restore) |
+| Secret scan (Git history) | `scan-history.mjs` | `97` unique files, `0` forbidden, `0` exact leaks, `0` pattern findings (`clean: true`) |
+| Secret scan (uncommitted diff) | PowerShell regex check | `0` matches |
+| Docker CLI build | `docker --version` | `NOT VERIFIED` (`docker` not installed locally) |
+
+### Isolated Local 50-Client × 140-Delivery Benchmark (`MongoMemoryServer`, 200ms Slow Mock AI)
+- Continuous clients: `49` (+ `1` disconnect/reconnect client = **`50`** total)
+- Deliveries simulated: **`140`** across **`2`** match cycles (includes wides, no-balls, wickets, over completions, innings transitions, match cycle restart)
+- Continuous messages expected / received: **`6,860 / 6,860`** (`0` missing, `0` duplicate, `0` out-of-order)
+- WS broadcast latency: **avg `14.12 ms`, P95 `20 ms`, P99 `23 ms`, max `28 ms`**, **`0` violations `> 1,000 ms`**
+- `simulateOneBall` duration (non-blocking with 200ms slow AI mock): **avg `23.88 ms`, P95 `39 ms`, max `47 ms`**
+- Delivery interval (back-to-back stress): **avg `24.14 ms`, max `57 ms`**, **`0` violations `> 3,000 ms`**
+- **Reconnect exceeding 120 missed deliveries (`since=10` → `11..140`):** **`130 / 130` exact match**, `0` duplicates, `0` out-of-order
+
+### MongoDB Atlas M0 (`512 MB`) Storage Sustainability Assessment (Zero Atlas Writes)
+Measured using `mongoose.mongo.BSON.calculateObjectSize()` on representative schema documents. No TTL indexes or automatic deletions were added.
+
+| Collection | Avg BSON Bytes / Doc | Steady-State / Growth |
+|---|---:|---|
+| `Delivery` | `786 B` (`781` normal, `833` wicket) | `34,560` / day |
+| `AiCommentary` | `303 B` | `34,560` / day (duplicates `commentary` text) |
+| `PrivateStagedDelivery` | `4,175 B` | Bounded steady-state (`<= 150` docs ≈ **`0.60 MB`**; deleted after commit & cleared on cycle reset) |
+| `Prediction` | `310 B` | Scales with fan traffic |
+| `ChatMessage` | `215 B` | Scales with fan traffic |
+| `MatchCycle` | `225 B` | ~`691` / day |
+
+Projected growth at **24/7 continuous play (`34,560` balls/day, incl. ~`360 B`/delivery index overhead)**:
+
+| Horizon | Deliveries | Logical Total (Data + Indexes) | Est. WiredTiger Disk | Exceeds `512 MB`? |
+|---|---:|---:|---:|---|
+| 7 days | `241,920` | `336.06 MB` | `~193.31 MB` | No |
+| 15 days | `518,400` | `719.31 MB` | `~413.41 MB` | Logical: **Yes** / Disk: No |
+| 30 days | `1,036,800` | `1,437.89 MB` | `~826.09 MB` | **Yes** |
+| 37 days (through Jan 31, 2027) | `1,278,720` | **`1,773.24 MB`** | **`~1,018.68 MB`** | **Yes (~2× disk / ~3.5× logical)** |
+
+**Duplication noted (no changes applied without owner approval):**
+- `AiCommentary.commentary` duplicates `Delivery.commentary` (`369.5 MB` logical at 37 days).
+- Single-field `matchId` indexes on `Delivery` and `AiCommentary` are redundant with the `{ matchId: 1, seq: 1 }` unique compound index prefix.
+- Note: Render `free` sleep slows real growth below `34,560`/day unless an external keep-alive monitor runs 24/7.
+
+*Note on `m7-browser.spec.ts`:* Existing Playwright responsive suite (`tests/e2e/m7-browser.spec.ts`, 4/4 passed previously across 7 viewports) was not re-run in this pass to avoid mutating the live/Atlas environment; `m7-flows.spec.ts` covers the modified `AskMatchPanel` and `AuthModal` behavior against an isolated ephemeral server.

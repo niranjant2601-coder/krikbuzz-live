@@ -28,6 +28,7 @@ AI coding assistance was used during development (December 24, 2026) for:
   - Cross-cycle delivery pills & excessive `aria-live` chatter in `ScoreboardCard.tsx`.
   - Simulator `setInterval` tick-skipping replaced with drift-compensated `setTimeout`.
   - 120-delivery batch JSON truncation (`maxOutputTokens: 8192` with 42-char UUIDs) resolved via compact `"1".."120"` IDs + `maxOutputTokens: 16384`.
+  - Pre-submission fixes (December 25, 2026): bounded initial ball loading (`?recent=120`) with streaming WS cursor replay, `AskMatchPanel` per-cycle reset and delayed-response rejection, `AuthModal` focus trap and restore, relative doc links, and Atlas M0 storage projection assessment.
 - Drafting and updating technical documentation (`README.md`, `ARCHITECTURE.md`, `INTERVIEW_PREPARATION.md`, `TEST_REPORT.md`, `REQUIREMENTS.md`, `AI_USAGE.md`).
 
 All code, scoring math, security boundaries, and reported metrics are based on actual files and test executions in this workspace so the developer can explain every line in the 20-minute technical AI walkthrough.

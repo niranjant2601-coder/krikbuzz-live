@@ -90,8 +90,19 @@ export const api = {
 
   getMatches: () => request<{ matches: MatchSummary[] }>('/api/matches'),
 
-  getBalls: (matchId: string, since = 0) =>
-    request<{ balls: DeliveryPayload[] }>(`/api/matches/${encodeURIComponent(matchId)}/balls?since=${since}`),
+  getBalls: (matchId: string, since = 0, options?: { recent?: number; limit?: number }) => {
+    const params = new URLSearchParams({ since: String(since) });
+    if (options?.recent !== undefined) params.set('recent', String(options.recent));
+    if (options?.limit !== undefined) params.set('limit', String(options.limit));
+    return request<{ balls: DeliveryPayload[] }>(
+      `/api/matches/${encodeURIComponent(matchId)}/balls?${params.toString()}`
+    );
+  },
+
+  getRecentBalls: (matchId: string, count = 120) =>
+    request<{ balls: DeliveryPayload[] }>(
+      `/api/matches/${encodeURIComponent(matchId)}/balls?recent=${count}`
+    ),
 
   getLeaderboard: (matchId: string) =>
     request<{ leaderboard: LeaderboardEntry[] }>(`/api/matches/${encodeURIComponent(matchId)}/leaderboard`),

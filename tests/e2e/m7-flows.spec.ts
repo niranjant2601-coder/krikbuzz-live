@@ -24,6 +24,7 @@ test.beforeAll(async () => {
   process.env.NODE_ENV = 'test';
   process.env.JWT_SECRET = 'playwright-e2e-secret-at-least-32-chars-long';
   process.env.SIMULATION_ENABLED = 'false';
+  process.env.GEMINI_API_KEY = '';
   process.env.GEMINI_COMMENTARY_ENABLED = 'false';
   process.env.CHAT_RATE_LIMIT_MAX = '5';
   process.env.CHAT_RATE_LIMIT_WINDOW_MS = '10000';
@@ -206,5 +207,104 @@ test.describe('M7 Controlled Browser Flows (Mocked AI, Zero Quota)', () => {
       };
     });
     expect(seqCounts).toEqual({ s1: 1, s2: 1, s3: 1, s4: 1 });
+  });
+
+  test('Ask the Match preserves history across tabs/ticks, clears on new match cycle, and ignores delayed stale responses', async ({ page }) => {
+    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByText('Live', { exact: true }).first()).toBeVisible();
+
+    await simulator.simulateOneBall('demo', {
+      legalBall: true, extraType: 'none', extraRuns: 0, runsBat: 4, isWicket: false, wicketType: null
+    });
+    await expect(page.locator('header')).toContainText('Seq #1');
+
+    // Open Ask the Match tab and ask a Cycle 1 question
+    await page.getByRole('tab', { name: /Ask the Match/i }).click();
+    const askPanel = page.getByRole('tabpanel', { name: 'Ask the Match' });
+    const askInput = askPanel.getByRole('textbox', { name: 'Ask the match question' });
+    await askInput.fill('What is the current score?');
+    await askPanel.getByRole('button', { name: /^Ask$/i }).click();
+    await expect(askPanel.getByText('Snapshot', { exact: false }).first()).toBeVisible();
+    await expect(askPanel.getByRole('article').getByText('What is the current score?')).toBeVisible();
+
+    // Switch tab away, emit another ball in SAME cycle, switch back -> Q&A MUST be preserved
+    await page.getByRole('tab', { name: /Commentary & Chat/i }).click();
+    await simulator.simulateOneBall('demo', {
+      legalBall: true, extraType: 'none', extraRuns: 0, runsBat: 2, isWicket: false, wicketType: null
+    });
+    await expect(page.locator('header')).toContainText('Seq #2');
+    await page.getByRole('tab', { name: /Ask the Match/i }).click();
+    await expect(askPanel.getByRole('article').getByText('What is the current score?')).toBeVisible();
+
+    // Intercept next /ask request to simulate delayed stale response from Cycle 1
+    let releaseStale!: () => void;
+    const staleGate = new Promise<void>((resolve) => { releaseStale = resolve; });
+    await page.route('**/api/matches/demo/ask', async (route) => {
+      await staleGate;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          answer: 'STALE_CYCLE_1_ANSWER_MUST_NOT_APPEAR',
+          grounded: true,
+          refused: false,
+          provider: 'deterministic'
+        })
+      });
+    });
+
+    await askInput.fill('Delayed cycle 1 question');
+    await askPanel.getByRole('button', { name: /^Ask$/i }).click();
+    await expect(askPanel.getByRole('button', { name: /^Ask$/i })).toBeDisabled();
+
+    // Start Cycle 2 while Cycle 1 request is still in flight
+    await simulator.resetMatchCycle('demo');
+
+    // Old Q&A clears, notice appears, loading resets
+    await expect(askPanel.getByText(/A new match cycle has started/i)).toBeVisible();
+    await expect(askPanel.getByRole('article').getByText('What is the current score?')).toHaveCount(0);
+    await expect(askPanel.getByRole('button', { name: /^Ask$/i })).toBeEnabled();
+
+    // Release delayed Cycle 1 response -> MUST be ignored!
+    releaseStale();
+    await page.waitForTimeout(250);
+    await expect(askPanel.getByText('STALE_CYCLE_1_ANSWER_MUST_NOT_APPEAR')).toHaveCount(0);
+    await expect(askPanel.getByText('Delayed cycle 1 question')).toHaveCount(0);
+
+    // Unroute and verify Cycle 2 question uses live fresh Cycle 2 stats
+    await page.unroute('**/api/matches/demo/ask');
+    await askInput.fill('What is the current score in cycle 2?');
+    await askPanel.getByRole('button', { name: /^Ask$/i }).click();
+    await expect(askPanel.getByRole('article').getByText('What is the current score in cycle 2?')).toBeVisible();
+    await expect(askPanel.getByText('Snapshot', { exact: false }).first()).toBeVisible();
+  });
+
+  test('AuthModal focuses first input on open, traps Tab/Shift+Tab, and restores focus on Escape', async ({ page }) => {
+    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    const joinBtn = page.getByRole('button', { name: /Join free/i });
+    await joinBtn.focus();
+    await joinBtn.click();
+
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await expect(page.getByLabel('Display name')).toBeFocused();
+
+    // Escape closes dialog and restores focus to trigger button
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(joinBtn).toBeFocused();
+
+    // Focus trap: Shift+Tab from first button wraps to last focusable inside dialog
+    await joinBtn.click();
+    await expect(dialog).toBeVisible();
+    const closeBtn = dialog.getByRole('button', { name: 'Close dialog' });
+    const submitBtn = dialog.locator('button[type="submit"]');
+    await closeBtn.focus();
+    await page.keyboard.press('Shift+Tab');
+    await expect(submitBtn).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(closeBtn).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
   });
 });
