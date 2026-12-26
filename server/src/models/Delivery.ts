@@ -83,6 +83,7 @@ const deliverySchema = new Schema<DeliveryDocument>(
 );
 
 deliverySchema.index({ matchId: 1, seq: 1 }, { unique: true });
+deliverySchema.index({ matchId: 1, matchCycleId: 1, seq: 1 });
 deliverySchema.index({ matchId: 1, matchCycleId: 1, innings: 1, overNumber: 1 });
 
 export const DeliveryModel = mongoose.model<DeliveryDocument>('Delivery', deliverySchema);

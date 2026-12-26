@@ -664,3 +664,62 @@ Implemented on `feature/real-cricket-and-dual-theme` after the earlier 5-hit gen
 | `npm run build` | Exit `0` | `dist/index.html` `2.14 kB` (`0.98 kB` gzip), CSS `31.92 kB` (`6.62 kB` gzip), JS `323.89 kB` (`88.24 kB` gzip) |
 | `npm test` (Vitest) | **`15/15` files, `81/81` tests passed** (`39.70s`) | `externalCricket.test.ts` **`9/9`** (single-hit `cricScore`, dedupe, multi-day Test w/o `matchType`, `Stumps`/`Lunch`/`Tea`, multi-innings/declared/malformed parsing, `match_scorecard` UUID compatibility, bounded `currentMatches` fallback, no fallback on `429`); WS 50-client load **`avg=9.7 ms, p95=12 ms, max=13 ms, 0 missing/dup/ooo`** |
 | Playwright (all 4 suites) | **`15/15` passed** (`39.5s`) | `m7-flows` `5/5`, `match-insights` `2/2`, `pwa-offline` `5/5`, `theme-and-match-centre` `3/3` |
+
+---
+
+## 25. Production Polish, AI Reliability & Demo History Verification (`feat/production-polish-and-ai-reliability`, December 26, 2026)
+
+Implemented on local branch **`feat/production-polish-and-ai-reliability`** (from `6ccfed0`; **`main` untouched**; uncommitted, not pushed, not merged, not deployed). Zero live Gemini or CricketData.org API hits consumed; production MongoDB Atlas untouched.
+
+### Bundle Size Comparison (`6ccfed0` → `feat/production-polish-and-ai-reliability`)
+| Asset | Baseline (`6ccfed0`) | New Build | Delta |
+|---|---:|---:|---:|
+| `dist/index.html` | `2.14 kB` (`0.98 kB` gzip) | `2.14 kB` (`0.98 kB` gzip) | `0 B` |
+| `dist/assets/index-*.css` | `31.92 kB` (`6.62 kB` gzip) | `33.14 kB` (`6.84 kB` gzip) | `+1.22 kB` (`+0.22 kB` gzip) |
+| `dist/assets/index-*.js` | `323.89 kB` (`88.24 kB` gzip) | `346.41 kB` (`92.61 kB` gzip) | `+22.52 kB` (`+4.37 kB` gzip) |
+
+### Full Single-Pass Verification Results
+| Check | Result | Notes |
+|---|---|---|
+| `npm run typecheck` | Exit `0` | Clean across `shared`, `server`, `client` |
+| `npm run lint` | Exit `0` | `0` errors, `0` warnings |
+| `npm run build` | Exit `0` | Built `shared`, `server`, `client`, and content-hashed `sw.js` |
+| `npm test` (Vitest) | **`16/16` files, `85/85` tests passed** (`53.09s`) | Incl. `aiReliabilityAndHistory.test.ts` **`4/4`** (daily `429`, `RetryInfo`, restart cooldown persistence, zero single-ball storms, sanitized `/api/ai/status`, automatic recovery, varied fallbacks, **3 consecutive Demo match cycles** & isolated history API); WS 50-client load **`avg=8.9 ms, p95=11 ms, max=11 ms, 0 missing/dup/ooo`** |
+| Playwright (all 5 suites) | **`17/17` passed** (`53.6s`) | `m7-flows` `5/5`, `match-centre-polish` `2/2`, `match-insights` `2/2`, `pwa-offline` `5/5`, `theme-and-match-centre` `3/3` |
+| Screenshots captured & inspected | **`11/11`** | Saved in gitignored `test-results/phase-screenshots/` (`demo-scoreboard-dark`, `demo-scoreboard-light`, `commentary-overs-dark`, `match-completion-banner`, `previous-match-history`, `real-live-matches-dark`, `real-upcoming-grouped-light`, `real-results-dark`, `detailed-scorecard-light`, `mobile-demo-dark`, `mobile-live-matches-light`) |
+
+---
+
+## 26. Final Targeted Corrections & Audit (`feat/production-polish-and-ai-reliability`, December 26, 2026)
+
+Performed on **`feat/production-polish-and-ai-reliability`** (all existing uncommitted changes preserved; **`main` and `origin/main` untouched at `6ccfed0`**; nothing staged, committed, pushed, merged, or deployed).
+
+### Key Corrections Made
+1. **Gemini daily RPD quota reset timezone (`server/src/utils/geminiQuotaTime.ts`, `AiQuotaUsage.ts`, `ai.service.ts`, `batchCommentary.service.ts`):**
+   - Replaced UTC midnight assumptions with DST-aware **Pacific Time (`America/Los_Angeles`)** matching `https://ai.google.dev/gemini-api/docs/rate-limits` (no hardcoded UTC offsets).
+   - Non-destructive read-only migration from legacy `commentary:YYYY-MM-DD` (UTC) documents into `gemini:pt:YYYY-MM-DD` via `$setOnInsert` (legacy docs never deleted or reset).
+   - Preserves provider `RetryInfo` / `Retry-After` even when longer than local Pacific midnight (up to 7-day sanity cap).
+   - **CricketData.org (`ExternalApiQuota`) remains strictly on UTC** (decoupled and untouched).
+2. **Gemini request accounting, SDK retry audit & fail-closed guards:**
+   - Added `GEMINI_TOTAL_DAILY_BUDGET=500` unified atomic conditional cap across `callsUsed + askCallsUsed + moderationCallsUsed` (`callsUsed < 300` commentary cap, combined `< 500`).
+   - Changed `reserveGeminiCall()` and `batchCommentary.service.ts` to **fail closed** (`quota_unavailable`) when MongoDB is disconnected or throws (zero unaccounted Gemini requests; simulator continues with factual fallback).
+   - Prevented empty private batch staging buffers from restarting per-ball Gemini storms in normal continuous mode (`source: 'fallback'`, `attempts: 0`).
+   - Fixed local quota guard error classification (`blockedReason` bypasses `parseGeminiErrorDetails`, plus explicit guard exclusion) so `quota_unavailable` is never mislabeled as a 60s rate limit.
+   - Verified **`@google/genai v1.52.0`** `node_modules/@google/genai/dist/node/index.mjs:13306-13320`: omitting `httpOptions.retryOptions` executes `fetch()` directly with **`0` SDK retries** while preserving full HTTP `429` JSON error bodies (`RESOURCE_EXHAUSTED`, `RetryInfo`); passing `retryOptions` wraps `fetch()` in `pRetry` and strips error bodies! Kept `retryOptions` omitted with explanatory comment + `'too many requests'` defense-in-depth.
+   - Fixed Windows PowerShell test leakage (`server/src/config/env.ts` skips `.env` loading when `NODE_ENV=test` / `VITEST=true`; `vitest.config.ts` sets `GEMINI_API_KEY: ''`, `CRICKET_API_KEY: ''`), plus added `hasTestBatchAdapter()` so mocked batch tests remain isolated.
+3. **MongoDB index for match history (`server/src/models/Delivery.ts`):**
+   - Added compound index **`{ matchId: 1, matchCycleId: 1, seq: 1 }`** matching both `/history` aggregation and `/history/:cycleId` detail queries. **Production Atlas was NOT modified** — create this index in production during deployment.
+4. **Security fixture cleanup (`tests/integration/aiReliabilityAndHistory.test.ts`):**
+   - Replaced the synthetic `AIza...` literal with a runtime-assembled string while keeping full redaction test coverage.
+
+### Verification Results
+| Check | Result | Evidence |
+|---|---|---|
+| `npm run typecheck` | Exit `0` | Clean across `shared`, `server`, `client` |
+| `npm run lint` | Exit `0` | `0` errors, `0` warnings |
+| `npm run build` | Exit `0` | `index.html` `2.14 kB` (`0.98 kB` gzip), CSS `33.14 kB` (`6.84 kB` gzip), JS `346.41 kB` (`92.61 kB` gzip) |
+| `npm test` (Vitest) | **`18/18` files, `97/97` tests passed** (`47.17s`) | Incl. `geminiQuotaTimezone.test.ts` **`11/11`** (Dec PST, Jul PDT, spring-forward/fall-back DST, UTC-before-Pacific, long `RetryInfo`, restart persistence, recovery, zero cooldown retries, non-destructive migration, `300+200<=500`, fail-closed DB outage, empty-buffer guard), `historyExplain.test.ts` **`1/1`**, `batchCommentary.test.ts` **`5/5`**, `aiReliabilityAndHistory.test.ts` **`4/4`**, WS 50-client load **`avg=8.8 ms, p95=10 ms, max=11 ms, 0 missing/dup/ooo`** |
+| MongoDB `explain('executionStats')` | **`IXSCAN`** (no `COLLSCAN`) | `720` deliveries / `12` cycles: `/history` agg uses `IXSCAN` + `matchId_1_matchCycleId_1_seq_1`; `/history/:cycleId` `nReturned=60, docsExamined=60, keysExamined=60` |
+| Realistic 50-client × 110-delivery audit (`server/dist/`, `MongoMemoryServer`, `4` cycles, `10` reconnecting clients, mocked Gemini `429`/outage, concurrent `/history` reads) | **`5,500/5,500`**, `0` missing/dup/ooo | **Baseline (`0 ms` DB jitter):** WS latency `avg=13.1 / p95=18 / p99=22 / max=36 ms`, sim op `avg=14.9 / p95=25 / max=53 ms`, gen interval `avg=34.84 / max=61 ms`, `/history` `101 ok / 0 err` (`avg=8.66 / max=44 ms`), `batchAdapterCalls=1, singleAdapterCalls=0`. **With `50 ms` DB write jitter:** WS latency (includes pre-broadcast DB write since `serverTimestamp` stamps pre-write) `avg=67.66 / p95=91 / p99=96 / max=101 ms`, sim op `avg=72.33 / max=107 ms`, gen interval `avg=92.61 / max=128 ms`, `/history` `286 ok / 0 err` (`avg=7.87 / max=25 ms`), `batchAdapterCalls=1, singleAdapterCalls=0`. Local results do **not** prove Render-to-Atlas latency |
+| Playwright E2E (5 isolated suites) | **`17/17` passed** (`53.2s`) | `m7-flows` `5/5`, `match-centre-polish` `2/2`, `match-insights` `2/2`, `pwa-offline` `5/5`, `theme-and-match-centre` `3/3` (`tests/e2e/m7-browser.spec.ts` is an older live-server spec not included in isolated runs) |
+| Secret scan (tracked + untracked + `client/dist/`) | **`0` real secrets / `0` API-key literals** | `.env`, `server/.env`, `.env.txt`, `.env.local` ignored by `.gitignore`; `.env.example` placeholders only (13 UUID hits in `tests/api/externalCricket.test.ts` are mock CricketData match IDs); `sw.template.js` bypasses `/api`, `/ws`, `/sw.js`, non-GET, `Authorization` |

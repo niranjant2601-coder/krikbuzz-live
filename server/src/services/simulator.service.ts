@@ -9,8 +9,8 @@ import { PlayerModel } from '../models/Player.js';
 import { PrivateStagedDeliveryModel } from '../models/PrivateStagedDelivery.js';
 import { nextMatchSeq } from '../models/SequenceCounter.js';
 import { toDeliveryPayload, wsHub } from '../ws/hub.js';
-import { isGeminiConfigured } from './ai.service.js';
-import { generateBatchCommentary, type BatchDeliveryInput } from './batchCommentary.service.js';
+import { buildFactualFallbackCommentary, getGeminiCooldownStatus, isGeminiConfigured } from './ai.service.js';
+import { generateBatchCommentary, hasTestBatchAdapter, type BatchDeliveryInput } from './batchCommentary.service.js';
 import { commentaryQueue } from './commentaryQueue.service.js';
 import { DEMO_PLAYERS, DEMO_TEAMS } from './cricketData.js';
 import {
@@ -67,7 +67,7 @@ export class CricketSimulatorService {
    */
   async refillPrivateBatch(matchId: string): Promise<{ stagedCount: number; geminiCount: number; fallbackCount: number }> {
     const env = getEnv();
-    if (!env.geminiCommentaryEnabled || !isGeminiConfigured()) {
+    if (!env.geminiCommentaryEnabled || (!isGeminiConfigured() && !hasTestBatchAdapter())) {
       return { stagedCount: 0, geminiCount: 0, fallbackCount: 0 };
     }
     if (this.batchRefillInFlight.has(matchId)) {
@@ -238,10 +238,14 @@ export class CricketSimulatorService {
 
   private maybeTriggerBackgroundRefill(matchId: string): void {
     const env = getEnv();
-    if (!env.geminiCommentaryEnabled || !isGeminiConfigured()) return;
+    if (!env.geminiCommentaryEnabled || (!isGeminiConfigured() && !hasTestBatchAdapter())) return;
     if (this.batchRefillInFlight.has(matchId)) return;
 
-    void this.getPrivateBufferDepth(matchId).then((depth) => {
+    void Promise.all([
+      this.getPrivateBufferDepth(matchId),
+      getGeminiCooldownStatus()
+    ]).then(([depth, cd]) => {
+      if (cd.inCooldown) return;
       if (depth < env.geminiCommentaryBatchRefillAt) {
         void this.refillPrivateBatch(matchId);
       }
@@ -617,12 +621,39 @@ export class CricketSimulatorService {
     match.innings = result.nextState.innings;
     match.markModified('innings');
 
+    const isBufferExhaustionFallback =
+      !forcedOutcome &&
+      getEnv().geminiCommentaryEnabled &&
+      (isGeminiConfigured() || hasTestBatchAdapter());
+    const fallbackText = isBufferExhaustionFallback
+      ? buildFactualFallbackCommentary({ ...result.delivery, seq })
+      : null;
+
     const [deliveryDoc] = await Promise.all([
       DeliveryModel.create({
         ...result.delivery,
-        commentary: null,
-        commentarySource: 'pending'
+        commentary: fallbackText,
+        commentarySource: isBufferExhaustionFallback ? 'fallback' : 'pending'
       }),
+      isBufferExhaustionFallback
+        ? AiCommentaryModel.updateOne(
+            { matchId, seq },
+            {
+              $setOnInsert: {
+                matchId,
+                matchCycleId: match.currentCycleId,
+                seq,
+                commentary: fallbackText,
+                source: 'fallback',
+                model: 'factual-fallback',
+                attempts: 0,
+                latencyMs: 0,
+                errorMessage: 'Private batch buffer empty — factual fallback used to prevent per-ball Gemini storm'
+              }
+            },
+            { upsert: true }
+          )
+        : Promise.resolve(null),
       match.save()
     ]);
     const dbWriteMs = Date.now() - tWrite;
@@ -657,8 +688,20 @@ export class CricketSimulatorService {
     wsHub.broadcast(matchId, { type: 'match_state', match: summary });
     const broadcastMs = Date.now() - tBroadcast;
 
-    // 3. Enqueue async non-blocking AI commentary generation
-    commentaryQueue.enqueue(payload);
+    // 3. Enqueue async single-ball commentary ONLY for explicit/direct test calls —
+    // when the batch staging buffer is empty in normal continuous mode, NEVER trigger
+    // a per-ball Gemini request storm; the background batch refill handles recovery.
+    if (!isBufferExhaustionFallback) {
+      commentaryQueue.enqueue(payload);
+    } else if (fallbackText) {
+      wsHub.broadcast(matchId, {
+        type: 'commentary',
+        matchId,
+        seq,
+        commentary: fallbackText,
+        source: 'fallback'
+      });
+    }
 
     // 4. Non-critical cycle archival & over prediction settlement AFTER delivery broadcast
     const tSettle = Date.now();

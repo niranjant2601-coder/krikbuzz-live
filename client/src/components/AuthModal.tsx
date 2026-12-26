@@ -9,6 +9,8 @@ interface AuthModalProps {
   isOffline?: boolean;
 }
 
+const BACKDROP_DRAG_TOLERANCE_PX = 10;
+
 export function AuthModal({ isOpen, initialMode, onClose, isOffline = false }: AuthModalProps) {
   const { login, signup } = useAuth();
   const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
@@ -17,25 +19,57 @@ export function AuthModal({ isOpen, initialMode, onClose, isOffline = false }: A
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  const submittingRef = useRef(false);
+  const wasOpenRef = useRef(false);
+  const backdropPointerRef = useRef<{ x: number; y: number; active: boolean }>({
+    x: 0,
+    y: 0,
+    active: false
+  });
 
+  // Always keep latest close callback in a ref so parent re-renders from live WebSocket
+  // updates can never re-run the focus-trap or initial-focus effects.
   useEffect(() => {
-    setMode(initialMode);
-    setError(null);
-  }, [initialMode, isOpen]);
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
+  // Reset form mode and stale error strictly on genuine modal open (false -> true).
+  useEffect(() => {
+    if (isOpen && !wasOpenRef.current) {
+      setMode(initialMode);
+      setError(null);
+    }
+    wasOpenRef.current = isOpen;
+  }, [isOpen, initialMode]);
+
+  // Focus initialization, keyboard trap, Escape handling, and background scroll lock.
+  // Depends ONLY on [isOpen] so live score/WS updates never steal focus from inputs.
   useEffect(() => {
     if (!isOpen) return;
-    previouslyFocusedRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    previouslyFocusedRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    const previousBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
     const focusTimer = window.setTimeout(() => {
+      // Do not steal focus if the user already tapped an input before this tick fired.
+      if (dialogRef.current && dialogRef.current.contains(document.activeElement)) {
+        return;
+      }
       const firstInput = dialogRef.current?.querySelector<HTMLElement>('input');
       firstInput?.focus();
     }, 0);
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        onClose();
+        e.preventDefault();
+        onCloseRef.current();
         return;
       }
       if (e.key === 'Tab' && dialogRef.current) {
@@ -56,23 +90,61 @@ export function AuthModal({ isOpen, initialMode, onClose, isOffline = false }: A
         }
       }
     };
+
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.clearTimeout(focusTimer);
       window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = previousBodyOverflow;
       previouslyFocusedRef.current?.focus();
+      previouslyFocusedRef.current = null;
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
+  const handleBackdropPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.isPrimary && e.button === 0 && e.target === e.currentTarget) {
+      backdropPointerRef.current = { x: e.clientX, y: e.clientY, active: true };
+    } else {
+      backdropPointerRef.current.active = false;
+    }
+  };
+
+  const handleBackdropCancel = () => {
+    backdropPointerRef.current.active = false;
+  };
+
+  const handleBackdropClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const start = backdropPointerRef.current;
+    backdropPointerRef.current.active = false;
+
+    if (
+      submittingRef.current ||
+      !start.active ||
+      e.target !== e.currentTarget
+    ) {
+      return;
+    }
+
+    const movedPx = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+    if (movedPx > BACKDROP_DRAG_TOLERANCE_PX) {
+      return;
+    }
+
+    onCloseRef.current();
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     if (isOffline) {
       setError('Sign in and registration require an internet connection.');
       return;
     }
+
     setError(null);
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       if (mode === 'login') {
@@ -83,37 +155,41 @@ export function AuthModal({ isOpen, initialMode, onClose, isOffline = false }: A
       setName('');
       setEmail('');
       setPassword('');
-      onClose();
+      onCloseRef.current();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Authentication failed. Please try again.');
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overscroll-contain bg-black/70 p-3 backdrop-blur-sm sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
-      onClick={onClose}
+      onPointerDown={handleBackdropPointerDown}
+      onPointerCancel={handleBackdropCancel}
+      onScroll={handleBackdropCancel}
+      onClick={handleBackdropClick}
     >
       <div
         ref={dialogRef}
-        className="glass-card relative w-full max-w-md rounded-2xl p-6 shadow-2xl"
+        className="glass-card relative my-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl p-5 shadow-2xl sm:max-h-[calc(100dvh-2rem)] sm:p-6"
         onClick={(e) => e.stopPropagation()}
       >
         <button
           type="button"
-          onClick={onClose}
-          className="absolute right-4 top-4 rounded-lg p-1.5 text-slate-400 transition hover:bg-navy-800 hover:text-white"
+          onClick={() => onCloseRef.current()}
+          className="absolute right-3 top-3 flex h-10 w-10 items-center justify-center rounded-lg text-slate-400 transition hover:bg-navy-800 hover:text-white"
           aria-label="Close dialog"
         >
-          <X className="h-5 w-5" />
+          <X className="h-5 w-5" aria-hidden="true" />
         </button>
 
-        <h2 id="auth-modal-title" className="text-xl font-bold text-white">
+        <h2 id="auth-modal-title" className="pr-10 text-xl font-bold text-white">
           {mode === 'login' ? 'Sign in to Krikbuzz Live' : 'Create your fan account'}
         </h2>
         <p className="mt-1 text-sm text-slate-400">
@@ -131,7 +207,7 @@ export function AuthModal({ isOpen, initialMode, onClose, isOffline = false }: A
               setMode('login');
               setError(null);
             }}
-            className={`rounded-lg py-2 text-xs font-semibold transition ${
+            className={`min-h-[40px] rounded-lg py-2 text-xs font-semibold transition ${
               mode === 'login'
                 ? 'bg-emerald-500 text-navy-950'
                 : 'text-slate-300 hover:text-white'
@@ -147,7 +223,7 @@ export function AuthModal({ isOpen, initialMode, onClose, isOffline = false }: A
               setMode('signup');
               setError(null);
             }}
-            className={`rounded-lg py-2 text-xs font-semibold transition ${
+            className={`min-h-[40px] rounded-lg py-2 text-xs font-semibold transition ${
               mode === 'signup'
                 ? 'bg-emerald-500 text-navy-950'
                 : 'text-slate-300 hover:text-white'
@@ -173,7 +249,7 @@ export function AuthModal({ isOpen, initialMode, onClose, isOffline = false }: A
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. Viraj Patel"
-                className="w-full rounded-xl border border-slate-700 bg-navy-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 transition focus:border-emerald-500 focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-navy-950 px-3.5 py-2.5 text-base text-white placeholder-slate-500 transition focus:border-emerald-500 focus:outline-none sm:text-sm"
               />
             </div>
           )}
@@ -185,12 +261,16 @@ export function AuthModal({ isOpen, initialMode, onClose, isOffline = false }: A
             <input
               id="auth-email"
               type="email"
+              inputMode="email"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               required
-              autoComplete="email"
+              autoComplete={mode === 'login' ? 'username' : 'email'}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@example.com"
-              className="w-full rounded-xl border border-slate-700 bg-navy-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 transition focus:border-emerald-500 focus:outline-none"
+              className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-navy-950 px-3.5 py-2.5 text-base text-white placeholder-slate-500 transition focus:border-emerald-500 focus:outline-none sm:text-sm"
             />
           </div>
 
@@ -207,7 +287,7 @@ export function AuthModal({ isOpen, initialMode, onClose, isOffline = false }: A
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder={mode === 'signup' ? 'Minimum 8 characters' : 'Enter your password'}
-              className="w-full rounded-xl border border-slate-700 bg-navy-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 transition focus:border-emerald-500 focus:outline-none"
+              className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-navy-950 px-3.5 py-2.5 text-base text-white placeholder-slate-500 transition focus:border-emerald-500 focus:outline-none sm:text-sm"
             />
           </div>
 
@@ -234,7 +314,7 @@ export function AuthModal({ isOpen, initialMode, onClose, isOffline = false }: A
           <button
             type="submit"
             disabled={submitting || isOffline}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-navy-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
+            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-navy-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
             <span>{mode === 'login' ? 'Sign in' : 'Create fan account'}</span>

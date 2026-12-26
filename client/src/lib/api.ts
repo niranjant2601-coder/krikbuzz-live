@@ -2,6 +2,8 @@ import type {
   AuthResponse,
   ChatMessagePayload,
   DeliveryPayload,
+  DemoMatchHistoryDetail,
+  DemoMatchHistorySummary,
   ExternalMatchesResponse,
   ExternalScorecard,
   LeaderboardEntry,
@@ -156,5 +158,15 @@ export const api = {
   getExternalScorecard: (externalId: string) =>
     request<{ scorecard: ExternalScorecard }>(
       `/api/cricket/matches/${encodeURIComponent(externalId)}/scorecard`
+    ),
+
+  getDemoHistory: (matchId: string, limit = 5) =>
+    request<{ matches: DemoMatchHistorySummary[] }>(
+      `/api/matches/${encodeURIComponent(matchId)}/history?limit=${limit}`
+    ),
+
+  getDemoHistoryDetail: (matchId: string, cycleId: string) =>
+    request<{ match: DemoMatchHistoryDetail }>(
+      `/api/matches/${encodeURIComponent(matchId)}/history/${encodeURIComponent(cycleId)}`
     )
 };

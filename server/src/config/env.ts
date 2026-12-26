@@ -3,9 +3,12 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-// Load root .env if present, then local server/.env without overriding existing process.env
-dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
-dotenv.config({ path: path.resolve(__dirname, '../../.env') });
+// Load root .env if present, then local server/.env without overriding existing process.env.
+// Never load local real credentials during automated test runs (NODE_ENV=test / VITEST).
+if (process.env.NODE_ENV !== 'test' && process.env.VITEST !== 'true') {
+  dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
+  dotenv.config({ path: path.resolve(__dirname, '../../.env') });
+}
 
 function parseIntEnv(key: string, fallback: number): number {
   const raw = process.env[key];
@@ -36,6 +39,7 @@ export function getEnv() {
     geminiCommentaryBatchSize: Math.min(120, Math.max(1, parseIntEnv('GEMINI_COMMENTARY_BATCH_SIZE', 120))),
     geminiCommentaryBatchRefillAt: Math.min(60, Math.max(1, parseIntEnv('GEMINI_COMMENTARY_BATCH_REFILL_AT', 30))),
     geminiCommentaryDailyBudget: parseIntEnv('GEMINI_COMMENTARY_DAILY_BUDGET', 300),
+    geminiTotalDailyBudget: parseIntEnv('GEMINI_TOTAL_DAILY_BUDGET', 500),
     geminiBatchTimeoutMs: parseIntEnv('GEMINI_BATCH_TIMEOUT_MS', 45000),
     chatRateLimitMax: parseIntEnv('CHAT_RATE_LIMIT_MAX', 5),
     chatRateLimitWindowMs: parseIntEnv('CHAT_RATE_LIMIT_WINDOW_MS', 10000),

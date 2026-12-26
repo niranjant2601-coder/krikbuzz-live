@@ -306,3 +306,64 @@ export interface ExternalMatchesResponse {
   stale: boolean;
   quota: ExternalQuotaInfo;
 }
+
+/* ============================================================================
+ * Previous Demo Match History (Additive read-only — distinct from real matches)
+ * ========================================================================== */
+
+export interface DemoHistoryInningsSummary {
+  inningsNumber: 1 | 2;
+  battingTeamName: string;
+  battingTeamShortName: string;
+  runs: number;
+  wickets: number;
+  overs: string;
+  legalBalls: number;
+  extrasTotal: number;
+  wides: number;
+  noBalls: number;
+}
+
+export interface DemoMatchHistorySummary {
+  matchId: string;
+  matchCycleId: string;
+  cycleNumber: number;
+  teams: [TeamInfo, TeamInfo];
+  target: number | null;
+  resultText: string | null;
+  winnerName: string | null;
+  endedAt: string | null;
+  innings: DemoHistoryInningsSummary[];
+}
+
+export interface DemoHistoryBatterRow {
+  name: string;
+  runs: number;
+  balls: number;
+  fours: number;
+  sixes: number;
+  strikeRate: number;
+  isOut: boolean;
+  dismissalText: string | null;
+}
+
+export interface DemoHistoryBowlerRow {
+  name: string;
+  overs: string;
+  runsConceded: number;
+  wickets: number;
+  wides: number;
+  noBalls: number;
+  economy: number;
+}
+
+export interface DemoHistoryInningsDetail extends DemoHistoryInningsSummary {
+  batters: DemoHistoryBatterRow[];
+  bowlers: DemoHistoryBowlerRow[];
+}
+
+export interface DemoMatchHistoryDetail extends DemoMatchHistorySummary {
+  inningsDetails: DemoHistoryInningsDetail[];
+  commentary: DeliveryPayload[];
+  truncated: boolean;
+}

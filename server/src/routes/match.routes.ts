@@ -19,6 +19,7 @@ import {
   getUserPredictions,
   submitPrediction
 } from '../services/prediction.service.js';
+import { getCompletedDemoMatchDetail, getRecentCompletedDemoMatches } from '../services/demoHistory.service.js';
 import { simulator } from '../services/simulator.service.js';
 import { AppError, asyncHandler } from '../utils/errors.js';
 import { toDeliveryPayload } from '../ws/hub.js';
@@ -214,6 +215,35 @@ matchRouter.post(
       refused: result.refused,
       provider: result.provider
     });
+  })
+);
+
+// Supporting additive read-only endpoint: GET /api/matches/:id/history?limit=5
+matchRouter.get(
+  '/:id/history',
+  asyncHandler(async (req, res) => {
+    const matchId = req.params.id.trim();
+    const rawLimit = typeof req.query.limit === 'string' ? Number.parseInt(req.query.limit, 10) : 5;
+    const limit = Number.isFinite(rawLimit) ? Math.min(20, Math.max(1, rawLimit)) : 5;
+    const matches = await getRecentCompletedDemoMatches(matchId, limit);
+    res.status(200).json({ matches });
+  })
+);
+
+// Supporting additive read-only endpoint: GET /api/matches/:id/history/:cycleId
+matchRouter.get(
+  '/:id/history/:cycleId',
+  asyncHandler(async (req, res) => {
+    const matchId = req.params.id.trim();
+    const cycleId = req.params.cycleId.trim();
+    if (!/^[a-zA-Z0-9_-]{3,120}$/.test(cycleId)) {
+      throw new AppError(400, 'Invalid match cycle identifier.');
+    }
+    const detail = await getCompletedDemoMatchDetail(matchId, cycleId);
+    if (!detail) {
+      throw new AppError(404, `Completed match cycle '${cycleId}' not found.`);
+    }
+    res.status(200).json({ match: detail });
   })
 );
 

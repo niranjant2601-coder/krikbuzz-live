@@ -1,9 +1,11 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { DeliveryPayload } from '@krikbuzz/shared';
+import { clearTestDatabase, startTestMongo, stopTestMongo } from '../helpers/testDb.js';
 import {
   buildFactualFallbackCommentary,
   containsInventedShotDetails,
   generateSingleBallCommentary,
+  resetAiQuotaMemoryForTest,
   sanitizeSingleBallCommentary,
   setTestAiOverrides
 } from '../../server/src/services/ai.service.js';
@@ -126,6 +128,19 @@ afterEach(() => {
 });
 
 describe('AI Commentary grounding & fallback', () => {
+  beforeAll(async () => {
+    await startTestMongo();
+  });
+
+  afterAll(async () => {
+    await stopTestMongo();
+  });
+
+  beforeEach(async () => {
+    await clearTestDatabase();
+    resetAiQuotaMemoryForTest();
+  });
+
   it('builds strictly factual fallback commentary', () => {
     const line = buildFactualFallbackCommentary(sampleBall);
     expect(line).toContain('1.1');

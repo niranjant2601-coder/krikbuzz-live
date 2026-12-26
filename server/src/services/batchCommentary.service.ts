@@ -4,8 +4,21 @@ import mongoose from 'mongoose';
 import { getEnv } from '../config/env.js';
 import { AiQuotaUsageModel } from '../models/AiQuotaUsage.js';
 import {
+  GEMINI_QUOTA_TIMEZONE,
+  getGeminiQuotaDocMeta,
+  getNextPacificMidnight,
+  getPacificDateKey
+} from '../utils/geminiQuotaTime.js';
+import {
   buildFactualFallbackCommentary,
+  clearGeminiCooldownOnSuccess,
   containsInventedShotDetails,
+  ensureTodayQuotaDoc,
+  getGeminiCooldownStatus,
+  parseGeminiErrorDetails,
+  recordGeminiProviderError,
+  reserveGeminiCall,
+  sanitizeAiStatusMessage,
   sanitizeSingleBallCommentary
 } from './ai.service.js';
 
@@ -68,9 +81,9 @@ export interface BatchProviderAdapter {
 let testBatchAdapter: BatchProviderAdapter | null = null;
 let cachedClient: { key: string; client: GoogleGenAI } | null = null;
 
-// UTC daily quota counter (never exceeds GEMINI_COMMENTARY_DAILY_BUDGET)
+// Pacific Time (America/Los_Angeles) daily quota counter (never exceeds GEMINI_COMMENTARY_DAILY_BUDGET)
 let quotaState = {
-  utcDate: new Date().toISOString().slice(0, 10),
+  quotaDate: getPacificDateKey(),
   dailyCallsUsed: 0,
   totalBatchGeminiLines: 0,
   totalBatchFallbackLines: 0,
@@ -82,9 +95,13 @@ export function setTestBatchAdapter(adapter: BatchProviderAdapter | null) {
   testBatchAdapter = adapter;
 }
 
+export function hasTestBatchAdapter(): boolean {
+  return Boolean(testBatchAdapter);
+}
+
 export function resetBatchQuotaStateForTest() {
   quotaState = {
-    utcDate: new Date().toISOString().slice(0, 10),
+    quotaDate: getPacificDateKey(),
     dailyCallsUsed: 0,
     totalBatchGeminiLines: 0,
     totalBatchFallbackLines: 0,
@@ -94,63 +111,57 @@ export function resetBatchQuotaStateForTest() {
 }
 
 function rolloverQuotaIfNewDay() {
-  const today = new Date().toISOString().slice(0, 10);
-  if (quotaState.utcDate !== today) {
-    quotaState.utcDate = today;
+  const today = getPacificDateKey();
+  if (quotaState.quotaDate !== today) {
+    quotaState.quotaDate = today;
     quotaState.dailyCallsUsed = 0;
   }
 }
 
-function todayUtcKey(): { utcDate: string; docId: string } {
-  const utcDate = new Date().toISOString().slice(0, 10);
-  return { utcDate, docId: `commentary:${utcDate}` };
-}
-
 /**
- * Atomically reserves 1 Gemini commentary API call against the persistent daily budget.
- * Returns true if reserved (counting failures & retries too), false if budget is exhausted.
+ * Atomically reserves 1 Gemini commentary API call against the persistent Pacific-date
+ * daily budget AND combined total provider cap before calling Gemini.
+ * Fails closed if MongoDB quota persistence is unavailable.
  */
-async function reserveDailyBudgetCall(budget: number): Promise<boolean> {
-  const { utcDate, docId } = todayUtcKey();
+async function reserveDailyBudgetCall(budget: number): Promise<{ allowed: boolean; reason: string | null }> {
+  void budget;
   rolloverQuotaIfNewDay();
-
-  if (mongoose.connection.readyState === 1) {
-    // Ensure today's doc exists first, then conditionally increment only if callsUsed < budget
-    await AiQuotaUsageModel.updateOne(
-      { _id: docId },
-      { $setOnInsert: { _id: docId, utcDate, callsUsed: 0, geminiLinesGenerated: 0, fallbackLinesGenerated: 0 } },
-      { upsert: true }
-    );
-    const updated = await AiQuotaUsageModel.findOneAndUpdate(
-      { _id: docId, callsUsed: { $lt: budget } },
-      { $inc: { callsUsed: 1 }, $set: { lastCallAt: new Date() } },
-      { new: true }
-    ).lean();
-    if (!updated) return false;
-    quotaState.dailyCallsUsed = updated.callsUsed;
-    return true;
+  const env = getEnv();
+  const res = await reserveGeminiCall('batch_commentary');
+  if (!res.allowed) {
+    return {
+      allowed: false,
+      reason:
+        res.reason === 'daily_exhausted'
+          ? 'Gemini daily free-tier quota exhausted (waiting for Pacific Time midnight reset).'
+          : res.reason === 'cooldown'
+            ? 'Gemini short-term rate limit cooldown active.'
+            : res.reason === 'total_budget'
+              ? `Total daily Gemini provider budget (${env.geminiTotalDailyBudget} RPD) reached.`
+              : res.reason === 'quota_unavailable'
+                ? 'Gemini quota persistence unavailable — failing closed to protect budget.'
+                : `Daily commentary budget (${env.geminiCommentaryDailyBudget} RPD) reached — reserved quota protected for Chat & Ask`
+    };
   }
-
-  if (quotaState.dailyCallsUsed >= budget) return false;
-  quotaState.dailyCallsUsed += 1;
-  return true;
+  const { docId } = getGeminiQuotaDocMeta();
+  const doc = await AiQuotaUsageModel.findById(docId).lean();
+  if (doc) quotaState.dailyCallsUsed = doc.callsUsed;
+  return { allowed: true, reason: null };
 }
 
 async function persistBatchLineStats(geminiCount: number, fallbackCount: number, errorMsg: string | null): Promise<void> {
   if (mongoose.connection.readyState !== 1) return;
-  const { utcDate, docId } = todayUtcKey();
   try {
+    const { docId } = await ensureTodayQuotaDoc();
     await AiQuotaUsageModel.updateOne(
       { _id: docId },
       {
-        $setOnInsert: { _id: docId, utcDate, callsUsed: 0 },
         $inc: {
           geminiLinesGenerated: geminiCount,
           fallbackLinesGenerated: fallbackCount
         },
         $set: { lastCallAt: new Date(), lastError: errorMsg }
-      },
-      { upsert: true }
+      }
     );
   } catch {
     // Non-fatal telemetry write error
@@ -158,41 +169,72 @@ async function persistBatchLineStats(geminiCount: number, fallbackCount: number,
 }
 
 export async function getPersistentBatchQuotaStatus() {
+  const env = getEnv();
   const sync = getBatchQuotaStatus();
+  const now = new Date();
+  const cooldown = await getGeminiCooldownStatus(now);
+  const nextResetAt = getNextPacificMidnight(now).toISOString();
   if (mongoose.connection.readyState === 1) {
-    const { docId } = todayUtcKey();
-    const doc = await AiQuotaUsageModel.findById(docId).lean();
-    if (doc) {
-      quotaState.dailyCallsUsed = doc.callsUsed;
-      quotaState.totalBatchGeminiLines = Math.max(quotaState.totalBatchGeminiLines, doc.geminiLinesGenerated);
-      quotaState.totalBatchFallbackLines = Math.max(quotaState.totalBatchFallbackLines, doc.fallbackLinesGenerated);
-      quotaState.lastBatchError = doc.lastError ?? null;
-      return {
-        ...sync,
-        dailyCallsUsed: doc.callsUsed,
-        dailyCallsRemaining: Math.max(0, sync.dailyBudget - doc.callsUsed),
-        totalBatchGeminiLines: doc.geminiLinesGenerated,
-        totalBatchFallbackLines: doc.fallbackLinesGenerated,
-        lastBatchError: doc.lastError ?? null,
-        persistedInMongo: true
-      };
+    try {
+      const { docId } = await ensureTodayQuotaDoc(now);
+      const doc = await AiQuotaUsageModel.findById(docId).lean();
+      if (doc) {
+        quotaState.dailyCallsUsed = doc.callsUsed;
+        quotaState.totalBatchGeminiLines = Math.max(quotaState.totalBatchGeminiLines, doc.geminiLinesGenerated);
+        quotaState.totalBatchFallbackLines = Math.max(quotaState.totalBatchFallbackLines, doc.fallbackLinesGenerated);
+        quotaState.lastBatchError = sanitizeAiStatusMessage(doc.lastError);
+        const totalCallsUsed =
+          (doc.callsUsed ?? 0) + (doc.askCallsUsed ?? 0) + (doc.moderationCallsUsed ?? 0);
+        return {
+          ...sync,
+          quotaDate: doc.quotaDate ?? sync.quotaDate,
+          quotaTimezone: GEMINI_QUOTA_TIMEZONE,
+          utcDate: doc.quotaDate ?? sync.quotaDate,
+          nextResetAt,
+          dailyCallsUsed: doc.callsUsed,
+          dailyCallsRemaining: Math.max(0, sync.dailyBudget - doc.callsUsed),
+          totalDailyBudget: env.geminiTotalDailyBudget,
+          totalCallsUsed,
+          totalCallsRemaining: Math.max(0, env.geminiTotalDailyBudget - totalCallsUsed),
+          askCallsUsed: doc.askCallsUsed ?? 0,
+          moderationCallsUsed: doc.moderationCallsUsed ?? 0,
+          commentaryFallbackCalls: doc.commentaryFallbackCalls ?? 0,
+          totalBatchGeminiLines: doc.geminiLinesGenerated,
+          totalBatchFallbackLines: doc.fallbackLinesGenerated,
+          lastBatchError: sanitizeAiStatusMessage(doc.lastError),
+          cooldown,
+          persistedInMongo: true
+        };
+      }
+    } catch {
+      // Fall through to non-persistent indicator
     }
   }
-  return { ...sync, persistedInMongo: false };
+  return {
+    ...sync,
+    nextResetAt,
+    totalDailyBudget: env.geminiTotalDailyBudget,
+    lastBatchError: sanitizeAiStatusMessage(sync.lastBatchError),
+    cooldown,
+    persistedInMongo: false
+  };
 }
 
 export function getBatchQuotaStatus() {
   rolloverQuotaIfNewDay();
   const env = getEnv();
-  const budget = env.geminiCommentaryDailyBudget;
+  const budget = Math.min(env.geminiCommentaryDailyBudget, env.geminiTotalDailyBudget);
   return {
-    utcDate: quotaState.utcDate,
+    quotaDate: quotaState.quotaDate,
+    quotaTimezone: GEMINI_QUOTA_TIMEZONE,
+    utcDate: quotaState.quotaDate,
     batchSize: env.geminiCommentaryBatchSize,
     refillAt: env.geminiCommentaryBatchRefillAt,
     dailyBudget: budget,
+    totalDailyBudget: env.geminiTotalDailyBudget,
     dailyCallsUsed: quotaState.dailyCallsUsed,
     dailyCallsRemaining: Math.max(0, budget - quotaState.dailyCallsUsed),
-    reservedForChatAndAsk: Math.max(0, 500 - budget),
+    reservedForChatAndAsk: Math.max(0, env.geminiTotalDailyBudget - budget),
     totalBatchGeminiLines: quotaState.totalBatchGeminiLines,
     totalBatchFallbackLines: quotaState.totalBatchFallbackLines,
     lastBatchAt: quotaState.lastBatchAt,
@@ -208,6 +250,10 @@ function getClient(): GoogleGenAI | null {
   if (!cachedClient || cachedClient.key !== env.geminiApiKey) {
     cachedClient = {
       key: env.geminiApiKey,
+      // Intentionally omit httpOptions.retryOptions: in @google/genai v1.52.0 (apiCall),
+      // omitting retryOptions executes fetch() directly with 0 SDK retries AND preserves
+      // the full HTTP 429 JSON error body (RESOURCE_EXHAUSTED, GenerateRequestsPerDay, RetryInfo).
+      // Passing retryOptions wraps fetch() in pRetry which strips the error body & status code.
       client: new GoogleGenAI({ apiKey: env.geminiApiKey })
     };
   }
@@ -231,15 +277,7 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): 
 }
 
 function isRetryable(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
-  return (
-    msg.includes('429') ||
-    msg.includes('rate limit') ||
-    msg.includes('503') ||
-    msg.includes('500') ||
-    msg.includes('timed out') ||
-    msg.includes('econnreset')
-  );
+  return parseGeminiErrorDetails(err).retryableImmediately;
 }
 
 /**
@@ -373,14 +411,13 @@ export async function generateBatchCommentary(
     return buildAllFallbacks(items, 'GEMINI_API_KEY not configured', 'factual-fallback', 0, 0);
   }
 
-  if (quotaState.dailyCallsUsed >= env.geminiCommentaryDailyBudget) {
-    return buildAllFallbacks(
-      items,
-      `Daily commentary budget (${env.geminiCommentaryDailyBudget} RPD) reached — reserved quota protected for Chat & Ask`,
-      'factual-fallback',
-      0,
-      0
-    );
+  const persistentCooldown = await getGeminiCooldownStatus();
+  if (persistentCooldown.inCooldown) {
+    const msg =
+      persistentCooldown.reason === 'daily_exhausted'
+        ? 'Gemini daily free-tier quota exhausted (waiting for Pacific Time midnight reset).'
+        : `Gemini short-term rate limit cooldown active (${persistentCooldown.retryAfterSeconds}s remaining).`;
+    return buildAllFallbacks(items, msg, 'factual-fallback', 0, 0);
   }
 
   // Use compact numeric string IDs ("1".."120") inside the Gemini prompt/output
@@ -420,6 +457,7 @@ export async function generateBatchCommentary(
 
   let apiCallsMade = 0;
   let lastErr: unknown = null;
+  let blockedReason: string | null = null;
   let rawText = '';
   let promptTokens: number | null = null;
   let outputTokens: number | null = null;
@@ -427,12 +465,10 @@ export async function generateBatchCommentary(
 
   for (let attempt = 1; attempt <= maxRetries + 1; attempt++) {
     // Atomically reserve 1 call against the persistent daily budget BEFORE calling Gemini
-    // (ensures failed attempts and retries are counted faithfully!)
-    const allowed = await reserveDailyBudgetCall(env.geminiCommentaryDailyBudget);
-    if (!allowed) {
-      lastErr = new Error(
-        `Daily commentary budget (${env.geminiCommentaryDailyBudget} RPD) reached — reserved quota protected for Chat & Ask`
-      );
+    // (ensures failed attempts and retries are counted faithfully, and honors persistent cooldown!)
+    const reservation = await reserveDailyBudgetCall(env.geminiCommentaryDailyBudget);
+    if (!reservation.allowed) {
+      blockedReason = reservation.reason ?? 'Gemini commentary call blocked by quota guard.';
       break;
     }
 
@@ -492,6 +528,7 @@ export async function generateBatchCommentary(
       break;
     } catch (err) {
       lastErr = err;
+      await recordGeminiProviderError(err);
       if (attempt <= maxRetries && isRetryable(err)) {
         await new Promise((r) => setTimeout(r, 800 * Math.pow(2, attempt - 1)));
         continue;
@@ -500,8 +537,13 @@ export async function generateBatchCommentary(
     }
   }
 
+  if (blockedReason) {
+    console.warn(`[BatchCommentary] Batch of ${items.length} blocked by local quota guard: ${blockedReason}`);
+    return buildAllFallbacks(items, blockedReason, env.geminiModel, Date.now() - start, apiCallsMade);
+  }
+
   if (lastErr) {
-    const errMsg = lastErr instanceof Error ? lastErr.message : String(lastErr);
+    const errMsg = parseGeminiErrorDetails(lastErr).sanitizedMessage;
     console.warn(`[BatchCommentary] Batch of ${items.length} fell back after ${apiCallsMade} call(s): ${errMsg}`);
     await persistBatchLineStats(0, items.length, errMsg);
     return buildAllFallbacks(items, errMsg, env.geminiModel, Date.now() - start, apiCallsMade);
@@ -592,9 +634,10 @@ export async function generateBatchCommentary(
   quotaState.totalBatchGeminiLines += geminiSuccessCount;
   quotaState.totalBatchFallbackLines += fallbackCount;
   quotaState.lastBatchAt = new Date().toISOString();
-  // Clear previous transient error ONLY after a genuinely successful Gemini batch
+  // Clear previous transient error & persistent cooldown ONLY after a genuinely successful Gemini batch
   if (geminiSuccessCount > 0) {
     quotaState.lastBatchError = null;
+    await clearGeminiCooldownOnSuccess();
   }
   await persistBatchLineStats(geminiSuccessCount, fallbackCount, quotaState.lastBatchError);
 

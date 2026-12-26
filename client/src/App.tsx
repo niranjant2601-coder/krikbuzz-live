@@ -1,5 +1,5 @@
-import { useCallback, useState } from 'react';
-import { AlertCircle, Bot, FileSpreadsheet, MessageSquare, RefreshCw, Sparkles, Target, WifiOff } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertCircle, Bot, FileSpreadsheet, History, MessageSquare, RefreshCw, Sparkles, Target, WifiOff, X } from 'lucide-react';
 import type { ExternalMatchesResponse, ExternalMatchSummary } from '@krikbuzz/shared';
 import { useAuth } from './hooks/useAuth.js';
 import { useMatchSocket } from './hooks/useMatchSocket.js';
@@ -10,6 +10,7 @@ import { Navbar } from './components/Navbar.js';
 import { MatchSelectorStrip, type MatchTabCategory } from './components/MatchSelectorStrip.js';
 import { ExternalMatchView } from './components/ExternalMatchView.js';
 import { DetailedScorecard } from './components/DetailedScorecard.js';
+import { DemoHistoryDetailView, RecentDemoResults } from './components/RecentDemoResults.js';
 import { AuthModal } from './components/AuthModal.js';
 import { ScoreboardCard } from './components/ScoreboardCard.js';
 import { MatchInsights } from './components/MatchInsights.js';
@@ -60,11 +61,44 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('live');
   const [activeCategory, setActiveCategory] = useState<MatchTabCategory>('demo');
   const [selectedExternal, setSelectedExternal] = useState<ExternalMatchSummary | null>(null);
+  const [viewingArchivedCycle, setViewingArchivedCycle] = useState<{
+    cycleId: string;
+    initialTab: 'scorecard' | 'commentary';
+  } | null>(null);
+  const [previousResultBanner, setPreviousResultBanner] = useState<{
+    cycleId: string;
+    cycleNumber: number;
+    resultText: string;
+  } | null>(null);
+  const lastCompletedRef = useRef<{
+    cycleId: string;
+    cycleNumber: number;
+    resultText: string;
+  } | null>(null);
   const [externalResponse, setExternalResponse] = useState<ExternalMatchesResponse | null>(null);
   const [externalLoading, setExternalLoading] = useState(false);
   const [externalError, setExternalError] = useState<string | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+
+  // Track completed Demo cycles so automatic rollover shows a smooth dismissible banner
+  // without reloading, resetting tabs/forms, or pulling users off real/archived matches.
+  useEffect(() => {
+    if (!match) return;
+    if (match.status === 'completed' && match.resultText) {
+      lastCompletedRef.current = {
+        cycleId: match.matchCycleId,
+        cycleNumber: match.cycleNumber,
+        resultText: match.resultText
+      };
+      return;
+    }
+    const prev = lastCompletedRef.current;
+    if (prev && prev.cycleId !== match.matchCycleId) {
+      setPreviousResultBanner(prev);
+      lastCompletedRef.current = null;
+    }
+  }, [match]);
 
   const fetchExternalMatches = useCallback(async () => {
     setExternalLoading(true);
@@ -96,16 +130,31 @@ export default function App() {
   const handleSelectDemo = useCallback(() => {
     setActiveCategory('demo');
     setSelectedExternal(null);
+    setViewingArchivedCycle(null);
   }, []);
 
   const handleSelectExternal = useCallback((ext: ExternalMatchSummary) => {
     setSelectedExternal(ext);
+    setViewingArchivedCycle(null);
   }, []);
 
-  const openAuth = (mode: 'login' | 'signup' = 'login') => {
+  const handleOpenArchivedCycle = useCallback(
+    (cycleId: string, initialTab: 'scorecard' | 'commentary' = 'scorecard') => {
+      setActiveCategory('demo');
+      setSelectedExternal(null);
+      setViewingArchivedCycle({ cycleId, initialTab });
+    },
+    []
+  );
+
+  const openAuth = useCallback((mode: 'login' | 'signup' = 'login') => {
     setAuthMode(mode);
     setAuthModalOpen(true);
-  };
+  }, []);
+
+  const closeAuth = useCallback(() => {
+    setAuthModalOpen(false);
+  }, []);
 
   return (
     <div className="min-h-screen bg-navy-950 text-slate-100 flex flex-col">
@@ -153,8 +202,47 @@ export default function App() {
             isOffline={offlineMode}
             onBackToDemo={handleSelectDemo}
           />
+        ) : viewingArchivedCycle ? (
+          <DemoHistoryDetailView
+            matchId={DEMO_MATCH_ID}
+            cycleId={viewingArchivedCycle.cycleId}
+            initialTab={viewingArchivedCycle.initialTab}
+            onBackToLiveDemo={handleSelectDemo}
+          />
         ) : (
           <>
+            {/* Dismissible previous match result banner after seamless cycle rollover */}
+            {!offlineMode && previousResultBanner && (
+              <div
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-100"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <History className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
+                  <span className="truncate">
+                    <strong className="text-white">Cycle #{previousResultBanner.cycleNumber} finished:</strong>{' '}
+                    {previousResultBanner.resultText}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenArchivedCycle(previousResultBanner.cycleId, 'scorecard')}
+                    className="rounded-lg bg-emerald-500 px-3 py-1 text-[11px] font-bold text-navy-950 transition hover:bg-emerald-400"
+                  >
+                    View Previous Match
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviousResultBanner(null)}
+                    aria-label="Dismiss previous match result"
+                    className="rounded-lg p-1 text-slate-300 transition hover:bg-navy-800 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            )}
             {/* Offline cached scorecard notice */}
             {offlineMode && (
               <div
@@ -318,6 +406,14 @@ export default function App() {
                 }
               />
             </div>
+
+            {/* Recent completed Demo cycles (strictly separate from real CricketData.org results) */}
+            <RecentDemoResults
+              matchId={DEMO_MATCH_ID}
+              currentCycleId={match?.matchCycleId ?? null}
+              isOffline={offlineMode}
+              onOpenCycle={handleOpenArchivedCycle}
+            />
           </>
         )}
       </main>
@@ -336,7 +432,7 @@ export default function App() {
       <AuthModal
         isOpen={authModalOpen}
         initialMode={authMode}
-        onClose={() => setAuthModalOpen(false)}
+        onClose={closeAuth}
         isOffline={offlineMode}
       />
     </div>
