@@ -81,7 +81,13 @@ export function ExternalMatchView({ match, isOffline, onBackToDemo }: ExternalMa
           </button>
           <span
             className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-              match.status === 'Rain Delay' || match.status === 'Interrupted' || match.status === 'Delayed' || match.status === 'Innings Break'
+              match.status === 'Rain Delay' ||
+              match.status === 'Interrupted' ||
+              match.status === 'Delayed' ||
+              match.status === 'Innings Break' ||
+              match.status === 'Stumps' ||
+              match.status === 'Lunch' ||
+              match.status === 'Tea'
                 ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
                 : match.status === 'Cancelled' || match.status === 'Abandoned' || match.status === 'Data Unavailable'
                   ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'

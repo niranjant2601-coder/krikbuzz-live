@@ -26,6 +26,9 @@ interface MatchSelectorStripProps {
 const STATUS_STYLE: Record<ExternalMatchStatus, string> = {
   Live: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
   Scheduled: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+  Stumps: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+  Lunch: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+  Tea: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
   'Innings Break': 'bg-amber-500/15 text-amber-300 border-amber-500/30',
   'Rain Delay': 'bg-amber-500/15 text-amber-300 border-amber-500/30',
   Interrupted: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
@@ -39,14 +42,17 @@ const STATUS_STYLE: Record<ExternalMatchStatus, string> = {
 const LIVE_STATUS_PRIORITY: Record<ExternalMatchStatus, number> = {
   Live: 0,
   'Innings Break': 1,
-  'Rain Delay': 2,
-  Interrupted: 3,
-  Delayed: 4,
-  Scheduled: 5,
-  'Data Unavailable': 6,
-  Completed: 7,
-  Abandoned: 8,
-  Cancelled: 9
+  Lunch: 2,
+  Tea: 2,
+  Stumps: 3,
+  'Rain Delay': 4,
+  Interrupted: 5,
+  Delayed: 6,
+  Scheduled: 7,
+  'Data Unavailable': 8,
+  Completed: 9,
+  Abandoned: 10,
+  Cancelled: 11
 };
 
 function parseStartMs(iso: string | null): number | null {
@@ -343,7 +349,8 @@ export function MatchSelectorStrip({
                 </div>
 
                 <p className="mt-2 truncate border-t border-slate-800/80 pt-1.5 text-[10px] text-slate-400">
-                  {m.resultText || m.venue || m.statusText}
+                  {m.resultText ||
+                    (m.category === 'live' ? m.statusText : m.venue || m.statusText)}
                   {m.score.length > 0 && localTime ? ` · ${localTime}` : ''}
                 </p>
               </button>

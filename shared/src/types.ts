@@ -198,6 +198,9 @@ export type ExternalMatchCategory = 'live' | 'upcoming' | 'completed';
 export type ExternalMatchStatus =
   | 'Scheduled'
   | 'Live'
+  | 'Stumps'
+  | 'Lunch'
+  | 'Tea'
   | 'Innings Break'
   | 'Rain Delay'
   | 'Interrupted'

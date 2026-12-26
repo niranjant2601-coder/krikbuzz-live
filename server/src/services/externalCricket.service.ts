@@ -71,8 +71,12 @@ const LIVE_STATUS_HINT_RE =
 
 const TERMINAL_RESULT_RE = /\b(won\s+by|match\s+tied|tied\b|draw\b|drawn\b|super\s+over)\b/i;
 
-function isTestOrMultiDay(matchType: string): boolean {
-  return /^(test|first[- ]?class|fc|4day|3day)$/i.test(matchType.trim());
+function isTestOrMultiDay(matchType: string, name = '', statusText = ''): boolean {
+  if (/^(test|first[- ]?class|fc|4day|3day)$/i.test(matchType.trim())) return true;
+  // CricketData.org occasionally omits matchType on Test matches (e.g. SA vs ENG 2nd Test).
+  return /\b\d+(?:st|nd|rd|th)\s+test\b|\btest\s+match\b|\bfirst[- ]?class\b|\bday\s+\d+\s*:|\bstumps\b|\blunch\b|\btea(?:\s+break)?\b/i.test(
+    `${name} ${statusText}`
+  );
 }
 
 /**
@@ -108,7 +112,7 @@ export function classifyExternalMatchStatus(
   // Compute fixture age to detect stale upstream entries.
   const startMs = dateTimeGMT ? Date.parse(dateTimeGMT) : NaN;
   const ageMs = Number.isFinite(startMs) ? nowMs - startMs : null;
-  const staleThresholdMs = isTestOrMultiDay(matchType)
+  const staleThresholdMs = isTestOrMultiDay(matchType, String(item?.name || ''), rawStatus)
     ? 6 * 24 * 60 * 60 * 1000
     : 18 * 60 * 60 * 1000;
   const isStaleHistorical = ageMs !== null && ageMs > staleThresholdMs;
@@ -133,7 +137,25 @@ export function classifyExternalMatchStatus(
     return { category: hasScore || started ? 'live' : 'upcoming', status: 'Interrupted' };
   }
 
-  if (/\b(innings break|stumps|lunch|tea break)\b/i.test(rawStatus)) {
+  if (/\bstumps\b/i.test(rawStatus)) {
+    return isStaleHistorical
+      ? { category: 'completed', status: 'Data Unavailable' }
+      : { category: 'live', status: 'Stumps' };
+  }
+
+  if (/\blunch\b/i.test(rawStatus)) {
+    return isStaleHistorical
+      ? { category: 'completed', status: 'Data Unavailable' }
+      : { category: 'live', status: 'Lunch' };
+  }
+
+  if (/\btea(?:\s+break)?\b/i.test(rawStatus)) {
+    return isStaleHistorical
+      ? { category: 'completed', status: 'Data Unavailable' }
+      : { category: 'live', status: 'Tea' };
+  }
+
+  if (/\binnings break\b/i.test(rawStatus)) {
     return isStaleHistorical
       ? { category: 'completed', status: 'Data Unavailable' }
       : { category: 'live', status: 'Innings Break' };
@@ -348,10 +370,103 @@ function parseRetryAfterHeader(header: string | null): number | undefined {
   return undefined;
 }
 
+function parseCricScoreTeam(raw: unknown): ExternalTeamMeta {
+  const str = typeof raw === 'string' ? raw.trim() : 'Team';
+  const m = str.match(/^(.+?)\s*\[([^\]]+)\]\s*$/);
+  if (m) {
+    return { name: m[1].trim(), shortName: m[2].trim().toUpperCase().slice(0, 5) };
+  }
+  return { name: str, shortName: toShortName(str) };
+}
+
+function parseCricScoreInningsList(rawScore: unknown, teamName: string): ExternalInningsScore[] {
+  if (typeof rawScore !== 'string') return [];
+  const trimmed = rawScore.trim();
+  if (!trimmed) return [];
+  const segments = trimmed.split('&').map((s) => s.trim()).filter(Boolean);
+  const parsed: ExternalInningsScore[] = [];
+  segments.forEach((seg, idx) => {
+    const m = seg.match(/^(\d+)\/(\d+)d?\s*\(([\d.]+)\)$/i);
+    if (!m) return;
+    parsed.push({
+      inning: `${teamName} Innings ${idx + 1}`,
+      runs: Number.parseInt(m[1], 10),
+      wickets: Number.parseInt(m[2], 10),
+      overs: Number.parseFloat(m[3])
+    });
+  });
+  return parsed;
+}
+
+/**
+ * Normalizes CricketData.org `/v1/cricScore` rows (unpaginated 7d past / live / 7d future).
+ * Leaves missing fields (e.g. venue) honestly null and never invents stats.
+ */
+export function normalizeCricScoreMatch(
+  raw: any,
+  fetchedAtIso: string,
+  nowMs?: number
+): ExternalMatchSummary | null {
+  if (!raw || typeof raw.id !== 'string' || !raw.id.trim()) return null;
+  if (!raw.t1 && !raw.t2) return null;
+
+  const team1 = parseCricScoreTeam(raw.t1);
+  const team2 = parseCricScoreTeam(raw.t2);
+  const teams: ExternalTeamMeta[] = [team1, team2];
+  const score: ExternalInningsScore[] = [
+    ...parseCricScoreInningsList(raw.t1s, team1.name),
+    ...parseCricScoreInningsList(raw.t2s, team2.name)
+  ];
+
+  const ms = String(raw.ms || '').toLowerCase();
+  const matchStarted = ms === 'live' || ms === 'result' || score.length > 0;
+  const matchEnded = ms === 'result';
+  const name = `${team1.name} vs ${team2.name}`;
+  const rawMatchType = typeof raw.matchType === 'string' && raw.matchType.trim()
+    ? raw.matchType.trim().toUpperCase()
+    : isTestOrMultiDay('', name, String(raw.status || ''))
+      ? 'TEST'
+      : 'Cricket';
+  const dateTimeGMT = normalizeGmtIso(raw.dateTimeGMT);
+  const { category, status } = classifyExternalMatchStatus(
+    { name, status: raw.status, matchStarted, matchEnded },
+    { hasScore: score.length > 0, dateTimeGMT, matchType: rawMatchType, nowMs }
+  );
+  const statusText = typeof raw.status === 'string' && raw.status.trim() ? raw.status.trim() : status;
+  const isTerminal = status === 'Completed' || status === 'Abandoned' || status === 'Cancelled';
+
+  return {
+    id: `ext:${raw.id.trim()}`,
+    source: 'external',
+    externalId: raw.id.trim(),
+    name,
+    tournament: typeof raw.series === 'string' && raw.series.trim() ? raw.series.trim() : null,
+    matchType: rawMatchType,
+    category,
+    status,
+    statusText,
+    venue: null,
+    dateTimeGMT,
+    teams,
+    score,
+    target: null,
+    resultText: isTerminal ? statusText : null,
+    matchStarted,
+    matchEnded,
+    bbbSupported: false,
+    lastUpdatedAt: fetchedAtIso,
+    isStale: false,
+    disclaimer: 'Delayed summary data via CricketData.org API (never synthetic).'
+  };
+}
+
+const CURRENT_MATCHES_PAGE_SIZE = 25;
+const MAX_CURRENT_MATCH_PAGES = 4;
+
 /**
  * Authorized CricketData.org v1 REST adapter (backend only — never leaks API key).
  * Reserves quota atomically right before EVERY upstream HTTP request (including
- * upcoming fixture top-ups, scorecards, failures, and timeouts).
+ * paginated currentMatches pages, cricScore top-up, scorecards, failures, and timeouts).
  */
 export class CricketDataOrgProvider implements CricketDataProvider {
   readonly name = 'cricketdata.org';
@@ -455,31 +570,64 @@ export class CricketDataOrgProvider implements CricketDataProvider {
   }
 
   async fetchMatches(hooks?: ProviderQuotaHooks): Promise<ProviderFetchResult<ExternalMatchSummary[]>> {
-    const body = await this.requestJson('currentMatches', { offset: '0' }, hooks);
     const nowIso = new Date().toISOString();
-    const rows: any[] = Array.isArray(body?.data) ? body.data : [];
     const byId = new Map<string, ExternalMatchSummary>();
-    for (const row of rows) {
-      const m = normalizeCricketDataMatch(row, nowIso);
-      if (m) byId.set(m.externalId, m);
+    let callsConsumed = 0;
+
+    // 1. Primary: unpaginated /v1/cricScore returns ~150 matches (live + upcoming + results)
+    //    in ONE shared API request — 3x more quota-efficient than paginating currentMatches.
+    let cricScoreSucceeded = false;
+    try {
+      const scoreBody = await this.requestJson('cricScore', {}, hooks);
+      callsConsumed += 1;
+      const scoreRows: any[] = Array.isArray(scoreBody?.data) ? scoreBody.data : [];
+      for (const row of scoreRows) {
+        const m = normalizeCricScoreMatch(row, nowIso);
+        if (m && !byId.has(m.externalId)) {
+          byId.set(m.externalId, m);
+        }
+      }
+      cricScoreSucceeded = byId.size > 0;
+    } catch (err) {
+      // Never bypass quota exhaustion, cooldowns, or unavailable quota storage via fallback.
+      if (
+        err instanceof ProviderError &&
+        (err.code === 'quota_exhausted' || err.code === 'rate_limited' || err.code === 'unconfigured')
+      ) {
+        throw err;
+      }
+      if (err instanceof Error && /quota storage/i.test(err.message)) {
+        throw err;
+      }
     }
 
-    let callsConsumed = 1;
-    // currentMatches can omit upcoming fixtures on CricketData.org; top up once from /matches if empty.
-    const hasUpcoming = Array.from(byId.values()).some((m) => m.category === 'upcoming');
-    if (!hasUpcoming) {
+    if (cricScoreSucceeded) {
+      return { data: Array.from(byId.values()), callsConsumed };
+    }
+
+    // 2. Bounded fallback: paginated currentMatches (max 4 pages, atomic per-page quota check)
+    //    only when cricScore fails or returns zero usable records.
+    let offset = 0;
+    for (let page = 0; page < MAX_CURRENT_MATCH_PAGES; page++) {
+      let body: any;
       try {
-        const scheduleBody = await this.requestJson('matches', { offset: '0' }, hooks);
+        body = await this.requestJson('currentMatches', { offset: String(offset) }, hooks);
         callsConsumed += 1;
-        const scheduleRows: any[] = Array.isArray(scheduleBody?.data) ? scheduleBody.data : [];
-        for (const row of scheduleRows) {
-          const m = normalizeCricketDataMatch(row, nowIso);
-          if (m && !byId.has(m.externalId) && m.category === 'upcoming') {
-            byId.set(m.externalId, m);
-          }
+      } catch (err) {
+        if (page === 0) throw err;
+        break;
+      }
+      const rows: any[] = Array.isArray(body?.data) ? body.data : [];
+      for (const row of rows) {
+        const m = normalizeCricketDataMatch(row, nowIso);
+        if (m && !byId.has(m.externalId)) {
+          byId.set(m.externalId, m);
         }
-      } catch {
-        // Keep currentMatches data honestly if optional schedule top-up fails or budget is reached
+      }
+      const totalRows = typeof body?.info?.totalRows === 'number' ? body.info.totalRows : rows.length;
+      offset += rows.length;
+      if (rows.length < CURRENT_MATCHES_PAGE_SIZE || offset >= totalRows) {
+        break;
       }
     }
 

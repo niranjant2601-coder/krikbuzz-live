@@ -647,3 +647,20 @@ Implemented on `feature/real-cricket-and-dual-theme` after the earlier 5-hit gen
 | `npm run build` | Exit `0` | `dist/index.html` `2.10 kB` (`0.97 kB` gzip), CSS `31.92 kB` (`6.62 kB` gzip), JS `323.60 kB` (`88.17 kB` gzip) |
 | `npm test` (Vitest) | **`15/15` files, `80/80` tests passed** (`37.52s`) | Incl. `matchInsights.test.ts` `17/17` (+2 Recent Deliveries regression tests), `externalCricket.test.ts` `8/8` (+1 DB-disconnect fail-closed test), WS 50-client load **`avg=12.4 ms, p95=24 ms, max=24 ms, 0 missing/dup/ooo`** |
 | Playwright (all 4 suites) | **`15/15` passed** (`37.6s`) | `m7-flows` `5/5`, `match-insights` `2/2`, `pwa-offline` `5/5`, `theme-and-match-centre` `3/3` |
+
+---
+
+## 24. Live Match Recovery & Single-Hit `cricScore` Optimization (`fix/cricket-live-pagination`, December 26, 2026)
+
+1. **Root cause:** `currentMatches?offset=0` returned 25 completed matches out of `totalRows: 49`; all 3 active ongoing matches (*South Africa vs England 2nd Test*, *Australia vs New Zealand 3rd Test*, *Perth Scorchers vs Melbourne Stars*) sat on `offset=25`. Additionally, CricketData.org omitted `matchType` on *SA vs ENG 2nd Test*.
+2. **Optimization:** Switched primary match-list endpoint to unpaginated **`/v1/cricScore`** (`1` hit for ~`150` matches spanning Live, Upcoming, and Results — down from `3` hits per refresh), retaining paginated `/v1/currentMatches` (max `4` pages, atomic per-page reservation) as a bounded fallback on non-quota/non-rate-limit failures.
+3. **Classification & display:** Added explicit `Stumps`, `Lunch`, and `Tea` statuses, multi-innings/declared `cricScore` score parsing, `isTestOrMultiDay()` fallback checking `name`/`status` (`Day \d+:`, `stumps`, `lunch`, `tea`), and live `statusText` displayed on live cards.
+
+### Single-Pass Verification Results (`0` Additional Live Cricket / `0` Live Gemini Hits)
+| Check | Result | Notes |
+|---|---|---|
+| `npm run typecheck` | Exit `0` | Clean across `shared`, `server`, `client` |
+| `npm run lint` | Exit `0` | `0` errors, `0` warnings |
+| `npm run build` | Exit `0` | `dist/index.html` `2.14 kB` (`0.98 kB` gzip), CSS `31.92 kB` (`6.62 kB` gzip), JS `323.89 kB` (`88.24 kB` gzip) |
+| `npm test` (Vitest) | **`15/15` files, `81/81` tests passed** (`39.70s`) | `externalCricket.test.ts` **`9/9`** (single-hit `cricScore`, dedupe, multi-day Test w/o `matchType`, `Stumps`/`Lunch`/`Tea`, multi-innings/declared/malformed parsing, `match_scorecard` UUID compatibility, bounded `currentMatches` fallback, no fallback on `429`); WS 50-client load **`avg=9.7 ms, p95=12 ms, max=13 ms, 0 missing/dup/ooo`** |
+| Playwright (all 4 suites) | **`15/15` passed** (`39.5s`) | `m7-flows` `5/5`, `match-insights` `2/2`, `pwa-offline` `5/5`, `theme-and-match-centre` `3/3` |

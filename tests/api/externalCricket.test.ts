@@ -11,7 +11,9 @@ import { simulator } from '../../server/src/services/simulator.service.js';
 import { ExternalApiQuotaModel } from '../../server/src/models/ExternalApiQuota.js';
 import { getUtcDateKey } from '../../server/src/services/cricketDataCache.service.js';
 import {
+  CricketDataOrgProvider,
   getExternalQuotaManagerForTest,
+  normalizeCricScoreMatch,
   normalizeCricketDataMatch,
   normalizeCricketDataScorecard,
   normalizeInningLabel,
@@ -470,5 +472,252 @@ describe('External Cricket Normalization, Classification, Persistent Quota & Iso
 
     canSpy.mockRestore();
     resvSpy.mockRestore();
+  });
+
+  it('uses single-hit cricScore as primary across Live/Upcoming/Results, classifies Stumps/Lunch/Tea, handles malformed data, and falls back to paginated currentMatches safely', async () => {
+    // 1. Multi-day Test with MISSING matchType stays Live 30 hours after Day 1 start
+    const day2StartMs = Date.parse('2026-12-27T14:00:00Z');
+    const saEng = normalizeCricketDataMatch(
+      {
+        id: '549686c8-e049-479d-8832-a253a3438830',
+        name: 'South Africa vs England, 2nd Test, England tour of South Africa, 2026-27',
+        teams: ['South Africa', 'England'],
+        matchStarted: true,
+        matchEnded: false,
+        status: 'Day 1: 3rd Session - South Africa opt to bat',
+        dateTimeGMT: '2026-12-26T08:00:00',
+        score: [{ r: 152, w: 5, o: 51.4, inning: 'south africa Inning 1' }]
+      },
+      FIXED_NOW_ISO,
+      day2StartMs
+    );
+    expect(saEng?.category).toBe('live');
+    expect(saEng?.status).toBe('Live');
+    expect(saEng?.score[0].inning).toBe('South Africa Innings 1');
+
+    // 2. Stumps, Lunch, Tea, and Innings Break classify distinctly under live
+    const ausNz = normalizeCricketDataMatch(
+      {
+        id: '5a984dfc', name: 'Australia vs New Zealand, 3rd Test', matchType: 'test',
+        teams: ['Australia', 'New Zealand'], matchStarted: true, matchEnded: false,
+        status: 'Day 1: Stumps - New Zealand opt to bowl', dateTimeGMT: '2026-12-26T11:30:00',
+        score: [{ r: 81, w: 3, o: 29, inning: 'Australia Inning 1' }]
+      },
+      FIXED_NOW_ISO, FIXED_NOW_MS
+    );
+    expect(ausNz?.category).toBe('live');
+    expect(ausNz?.status).toBe('Stumps');
+
+    const lunchBreak = normalizeCricketDataMatch(
+      {
+        id: 'lunch-1', name: 'A vs B, 1st Test', teams: ['A', 'B'],
+        matchStarted: true, matchEnded: false, status: 'Day 2: Lunch',
+        dateTimeGMT: '2026-12-26T08:00:00', score: [{ r: 140, w: 2, o: 42, inning: 'A Inning 1' }]
+      },
+      FIXED_NOW_ISO, FIXED_NOW_MS
+    );
+    expect(lunchBreak?.status).toBe('Lunch');
+
+    const teaBreak = normalizeCricketDataMatch(
+      {
+        id: 'tea-1', name: 'A vs B, 1st Test', teams: ['A', 'B'],
+        matchStarted: true, matchEnded: false, status: 'Day 2: Tea',
+        dateTimeGMT: '2026-12-26T08:00:00', score: [{ r: 240, w: 4, o: 72, inning: 'A Inning 1' }]
+      },
+      FIXED_NOW_ISO, FIXED_NOW_MS
+    );
+    expect(teaBreak?.category).toBe('live');
+    expect(teaBreak?.status).toBe('Tea');
+
+    const innBreak = normalizeCricketDataMatch(
+      {
+        id: 'ib-1', name: 'C vs D, 1st ODI', teams: ['C', 'D'],
+        matchStarted: true, matchEnded: false, status: 'Innings Break',
+        dateTimeGMT: '2026-12-26T08:00:00', score: [{ r: 270, w: 6, o: 50, inning: 'C Inning 1' }]
+      },
+      FIXED_NOW_ISO, FIXED_NOW_MS
+    );
+    expect(innBreak?.status).toBe('Innings Break');
+
+    // 3. cricScore normalizer: multi-innings, declared scores, and malformed/partial rows
+    const multiInn = normalizeCricScoreMatch(
+      {
+        id: 'cs-multi', dateTimeGMT: '2026-12-26T08:00:00', matchType: '',
+        status: 'Day 3: Tea', ms: 'live',
+        t1: 'England [ENG]', t2: 'South Africa [RSA]',
+        t1s: '320/8d (98.2)', t2s: '250/10 (70) & 45/1 (14)',
+        series: 'England tour of South Africa, 2026-27'
+      },
+      FIXED_NOW_ISO, FIXED_NOW_MS
+    );
+    expect(multiInn?.matchType).toBe('TEST');
+    expect(multiInn?.status).toBe('Tea');
+    expect(multiInn?.score).toHaveLength(3);
+    expect(multiInn?.score[0]).toEqual({ inning: 'England Innings 1', runs: 320, wickets: 8, overs: 98.2 });
+    expect(multiInn?.score[2]).toEqual({ inning: 'South Africa Innings 2', runs: 45, wickets: 1, overs: 14 });
+    // Malformed row dropped cleanly; unparseable score never invents wickets
+    expect(normalizeCricScoreMatch({ id: '', t1: 'A', t2: 'B' }, FIXED_NOW_ISO)).toBeNull();
+    const partialCs = normalizeCricScoreMatch(
+      { id: 'cs-part', ms: 'live', status: 'In progress', t1: 'Team X', t2: 'Team Y', t1s: '195 (62.3)', t2s: '' },
+      FIXED_NOW_ISO, FIXED_NOW_MS
+    );
+    expect(partialCs?.score).toEqual([]);
+
+    // 4. Primary fetchMatches uses EXACTLY ONE shared cricScore request across all 3 categories + deduplicates IDs
+    process.env.CRICKET_API_KEY = 'mock-only-key-for-unit-test';
+    const seenPrimaryUrls: string[] = [];
+    let fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      seenPrimaryUrls.push(url);
+      if (url.includes('/cricScore')) {
+        return new Response(
+          JSON.stringify({
+            status: 'success',
+            info: { hitsToday: 1, hitsLimit: 100 },
+            data: [
+              {
+                id: '549686c8-e049-479d-8832-a253a3438830', dateTimeGMT: '2026-12-26T08:00:00', matchType: '',
+                status: 'Day 1: 3rd Session - South Africa opt to bat', ms: 'live',
+                t1: 'England [ENG]', t2: 'South Africa [RSA]', t1s: '', t2s: '152/5 (51.4)',
+                series: 'England tour of South Africa, 2026-27'
+              },
+              {
+                // Duplicate ID must be deduplicated cleanly
+                id: '549686c8-e049-479d-8832-a253a3438830', dateTimeGMT: '2026-12-26T08:00:00', matchType: '',
+                status: 'Day 1: 3rd Session', ms: 'live',
+                t1: 'England [ENG]', t2: 'South Africa [RSA]', t1s: '', t2s: '150/5 (51)',
+                series: 'England tour of South Africa, 2026-27'
+              },
+              {
+                id: '5a984dfc-39ac-4833-9d0b-5b080533c12e', dateTimeGMT: '2026-12-26T11:30:00', matchType: 'test',
+                status: 'Day 1: Stumps - New Zealand opt to bowl', ms: 'live',
+                t1: 'Australia [AUS]', t2: 'New Zealand [NZ]', t1s: '81/3 (29)', t2s: '',
+                series: 'New Zealand tour of Australia, 2026-27'
+              },
+              {
+                id: '7938840e-ef01-4724-acbb-271c992160e9', dateTimeGMT: '2026-12-26T10:15:00', matchType: 't20',
+                status: 'Perth Scorchers need 97 runs in 60 balls', ms: 'live',
+                t1: 'Melbourne Stars [MLS]', t2: 'Perth Scorchers [PRS]', t1s: '179/9 (20)', t2s: '83/3 (10)',
+                series: 'Big Bash League 2026-27'
+              },
+              {
+                id: 'up-bbl', dateTimeGMT: '2026-12-29T08:15:00', matchType: 't20',
+                status: 'Match starts at Dec 29, 08:15 GMT', ms: 'fixture',
+                t1: 'Hobart Hurricanes [HBH]', t2: 'Melbourne Stars [MLS]', t1s: '', t2s: '',
+                series: 'Big Bash League 2026-27'
+              },
+              {
+                id: 'done-bbl', dateTimeGMT: '2026-12-26T07:00:00', matchType: 't20',
+                status: 'Sydney Sixers won by 27 runs', ms: 'result',
+                t1: 'Brisbane Heat [BRH]', t2: 'Sydney Sixers [SYS]', t1s: '142/6 (20)', t2s: '169/7 (20)',
+                series: 'Big Bash League 2026-27'
+              }
+            ]
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/match_scorecard')) {
+        return new Response(
+          JSON.stringify({ status: 'success', data: { scorecard: [] } }),
+          { status: 200 }
+        );
+      }
+      return new Response('unexpected', { status: 500 });
+    });
+
+    try {
+      const provider = new CricketDataOrgProvider();
+      let reserved = 0;
+      const result = await provider.fetchMatches({
+        reserveCall: async () => { reserved += 1; return { allowed: true }; },
+        reconcileUsage: async () => {},
+        recordError: async () => {}
+      });
+      expect(reserved).toBe(1);
+      expect(result.callsConsumed).toBe(1);
+      expect(seenPrimaryUrls).toHaveLength(1);
+      expect(seenPrimaryUrls[0]).toContain('/cricScore');
+
+      const live = result.data.filter((m) => m.category === 'live');
+      expect(live.map((m) => m.externalId).sort()).toEqual([
+        '549686c8-e049-479d-8832-a253a3438830',
+        '5a984dfc-39ac-4833-9d0b-5b080533c12e',
+        '7938840e-ef01-4724-acbb-271c992160e9'
+      ]);
+      expect(result.data.find((m) => m.externalId === '549686c8-e049-479d-8832-a253a3438830')?.score[0].runs).toBe(152);
+      expect(result.data.find((m) => m.externalId === '5a984dfc-39ac-4833-9d0b-5b080533c12e')?.status).toBe('Stumps');
+      expect(result.data.filter((m) => m.category === 'upcoming').map((m) => m.externalId)).toEqual(['up-bbl']);
+      expect(result.data.filter((m) => m.category === 'completed').map((m) => m.externalId)).toEqual(['done-bbl']);
+
+      // Verify cricScore UUID works seamlessly with fetchScorecard
+      const scRes = await provider.fetchScorecard('549686c8-e049-479d-8832-a253a3438830');
+      expect(scRes.data.externalId).toBe('549686c8-e049-479d-8832-a253a3438830');
+      expect(seenPrimaryUrls[1]).toContain('id=549686c8-e049-479d-8832-a253a3438830');
+
+      // 5. Bounded fallback to paginated currentMatches when cricScore fails with HTTP 500
+      fetchSpy.mockRestore();
+      const fallbackUrls: string[] = [];
+      fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = String(input);
+        fallbackUrls.push(url);
+        if (url.includes('/cricScore')) {
+          return new Response('server error', { status: 500 });
+        }
+        if (url.includes('/currentMatches') && url.includes('offset=0')) {
+          const completedPage = Array.from({ length: 25 }, (_, i) => ({
+            id: `done-${i}`, name: `Team A vs Team B ${i}`, teams: ['Team A', 'Team B'],
+            matchStarted: true, matchEnded: true, status: 'Team A won by 10 runs',
+            dateTimeGMT: '2026-12-25T06:00:00'
+          }));
+          return new Response(JSON.stringify({ status: 'success', info: { totalRows: 26 }, data: completedPage }), { status: 200 });
+        }
+        if (url.includes('/currentMatches') && url.includes('offset=25')) {
+          return new Response(
+            JSON.stringify({
+              status: 'success', info: { totalRows: 26 },
+              data: [
+                {
+                  id: 'sa-eng-fb', name: 'South Africa vs England, 2nd Test', teams: ['South Africa', 'England'],
+                  matchStarted: true, matchEnded: false, status: 'Day 1: 3rd Session - South Africa opt to bat',
+                  dateTimeGMT: '2026-12-26T08:00:00', score: [{ r: 152, w: 5, o: 51.4, inning: 'south africa Inning 1' }]
+                }
+              ]
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response('not found', { status: 404 });
+      });
+
+      let fbReserved = 0;
+      const fbResult = await provider.fetchMatches({
+        reserveCall: async () => { fbReserved += 1; return { allowed: true }; },
+        reconcileUsage: async () => {},
+        recordError: async () => {}
+      });
+      expect(fbReserved).toBe(3); // 1 failed cricScore + 2 currentMatches pages
+      expect(fallbackUrls.some((u) => u.includes('offset=25'))).toBe(true);
+      expect(fbResult.data.filter((m) => m.category === 'live').map((m) => m.externalId)).toEqual(['sa-eng-fb']);
+
+      // 6. Fallback MUST NOT fire on HTTP 429 rate_limited
+      fetchSpy.mockRestore();
+      const rateUrls: string[] = [];
+      fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        rateUrls.push(String(input));
+        return new Response('too many requests', { status: 429, headers: { 'retry-after': '60' } });
+      });
+      await expect(
+        provider.fetchMatches({
+          reserveCall: async () => ({ allowed: true }),
+          reconcileUsage: async () => {},
+          recordError: async () => {}
+        })
+      ).rejects.toThrow(/rate limit/i);
+      expect(rateUrls).toHaveLength(1);
+    } finally {
+      fetchSpy.mockRestore();
+      process.env.CRICKET_API_KEY = '';
+    }
   });
 });
