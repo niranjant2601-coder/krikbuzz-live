@@ -8,6 +8,7 @@ import { getEnv } from './config/env.js';
 import { healthRouter } from './routes/health.routes.js';
 import { authRouter } from './routes/auth.routes.js';
 import { matchRouter } from './routes/match.routes.js';
+import { externalCricketRouter } from './routes/externalCricket.routes.js';
 import { errorHandler } from './utils/errors.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -48,6 +49,7 @@ export function createApp() {
   app.use('/api', healthRouter);
   app.use('/api/auth', authRouter);
   app.use('/api/matches', matchRouter);
+  app.use('/api/cricket', externalCricketRouter);
 
   // Serve built React frontend in production if present (enables single-host deployment)
   const clientDistPath = path.resolve(__dirname, '../../client/dist');

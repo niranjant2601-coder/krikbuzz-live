@@ -188,3 +188,118 @@ export type ServerWsMessage =
   | { type: 'match_state'; match: MatchSummary }
   | { type: 'pong'; ts: number }
   | { type: 'error'; message: string };
+
+/* ============================================================================
+ * External Real Cricket Match Architecture (Additive — does not alter demo API)
+ * ========================================================================== */
+
+export type MatchSource = 'demo' | 'external';
+export type ExternalMatchCategory = 'live' | 'upcoming' | 'completed';
+export type ExternalMatchStatus =
+  | 'Scheduled'
+  | 'Live'
+  | 'Innings Break'
+  | 'Rain Delay'
+  | 'Interrupted'
+  | 'Completed'
+  | 'Cancelled'
+  | 'Abandoned'
+  | 'Delayed'
+  | 'Data Unavailable';
+
+export interface ExternalTeamMeta {
+  name: string;
+  shortName: string;
+}
+
+export interface ExternalInningsScore {
+  inning: string;
+  runs: number;
+  wickets: number;
+  overs: number;
+}
+
+export interface ExternalMatchSummary {
+  id: string;
+  source: 'external';
+  externalId: string;
+  name: string;
+  tournament: string | null;
+  matchType: string;
+  category: ExternalMatchCategory;
+  status: ExternalMatchStatus;
+  statusText: string;
+  venue: string | null;
+  dateTimeGMT: string | null;
+  teams: [ExternalTeamMeta, ExternalTeamMeta] | ExternalTeamMeta[];
+  score: ExternalInningsScore[];
+  target: number | null;
+  resultText: string | null;
+  matchStarted: boolean;
+  matchEnded: boolean;
+  bbbSupported: boolean;
+  lastUpdatedAt: string;
+  isStale: boolean;
+  disclaimer: string;
+}
+
+export interface ExternalBattingRow {
+  name: string;
+  dismissal: string;
+  runs: number;
+  balls: number;
+  fours: number;
+  sixes: number;
+  strikeRate: number | null;
+}
+
+export interface ExternalBowlingRow {
+  name: string;
+  overs: string;
+  maidens: number | null;
+  runs: number;
+  wickets: number;
+  economy: number | null;
+}
+
+export interface ExternalScorecardInnings {
+  label: string;
+  batting: ExternalBattingRow[];
+  bowling: ExternalBowlingRow[];
+  extrasText: string | null;
+  totalText: string | null;
+  fallOfWickets: string[];
+  yetToBat: string[];
+}
+
+export interface ExternalScorecard {
+  matchId: string;
+  externalId: string;
+  source: 'external';
+  innings: ExternalScorecardInnings[];
+  lastUpdatedAt: string;
+  isStale: boolean;
+  dataUnavailableReason: string | null;
+}
+
+export interface ExternalQuotaInfo {
+  dailyBudget: number;
+  callsUsed: number;
+  callsRemaining: number;
+  cacheTtlMs: number;
+  utcDate: string;
+  providerHitsToday?: number | null;
+  providerHitsLimit?: number | null;
+  persistent?: boolean;
+}
+
+export interface ExternalMatchesResponse {
+  configured: boolean;
+  provider: string;
+  status: 'ok' | 'unconfigured' | 'quota_exhausted' | 'unavailable' | 'stale';
+  message: string | null;
+  matches: ExternalMatchSummary[];
+  cachedAt: string | null;
+  stale: boolean;
+  quota: ExternalQuotaInfo;
+}

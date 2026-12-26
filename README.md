@@ -22,6 +22,11 @@ Krikbuzz Live is a production-quality, real-time T20 cricket match centre featur
   - **Ask the Match:** Deterministic MongoDB stats builder, prompt-injection defense, unsupported-topic refusal, and numeric claim verification against verified facts JSON.
 - **M7 — Product Quality:** Mobile-first deep-navy & emerald UI, responsive `320×568`–`1920×1080` layout, loading skeletons, empty states, error/reconnect feedback, keyboard skip link, focus indicators, and ARIA live regions.
 - **Bonus — Installable PWA & Offline Scorecard:** Web app manifest (`Krikbuzz Live`, standalone, original SVG/PNG icons), build-time content-hashed service worker caching only static shell assets (never `/api/*`, `/ws`, `POST`, or auth tokens), public-only IndexedDB snapshot (`matchCycleId`, `lastSeq`, `savedAt`, teams, score, overs, CRR/target/RRR, batters/bowler, up to 18 recent deliveries), clear `"You're offline. Showing the last saved scorecard."` banner, disabled offline mutations/AI controls, empty-offline fallback state, and automatic WS reconnect sync on return online.
+- **Branch `feature/real-cricket-and-dual-theme` (Local, Uncommitted — Not Yet Deployed to `main`):**
+  - **Dual-Match Architecture:** Keeps `demo` (`Live Simulation` badge) as the default experience with zero changes to `/api/matches/*` or `/ws`. Adds an authorized **CricketData.org / CricAPI v1** backend adapter behind additive endpoints (`GET /api/cricket/matches`, `GET /api/cricket/matches/:externalId/scorecard`) with shared caching (`15m` match list, `5m` live scorecard, permanent terminal scorecard), `singleflight` concurrent deduplication, **persistent MongoDB `ExternalApiQuota` atomic UTC reservations** (`90`/`100` free-tier hits/day, reconciling provider `hitsToday` & persisting `Retry-After` cooldowns), conservative status classification (`Scheduled`, `Live`, `Innings Break`, `Rain Delay`, `Interrupted`, `Delayed`, `Completed`, `Cancelled`, `Abandoned`, `Data Unavailable`), UTC→IST timestamp normalization, zero scraping, and zero synthetic fixtures. External matches run read-only (`ExternalMatchView`) strictly isolated from demo predictions, chat, and AI.
+  - **Detailed Scorecard:** Dedicated `Scorecard` tab (`DetailedScorecard.tsx`) showing innings batting/bowling tables, extras, and totals with honest `—` for untracked maidens (does not reconstruct FoW/partnerships/yet-to-bat from bounded delivery history).
+  - **Dark / Light / System Theme System:** Accessible `ThemeSwitcher` cycling `light`, `dark`, and `system` with OS `prefers-color-scheme` sync, `localStorage` persistence (`krikbuzz_theme`), zero-FOUC inline script, dynamic `<meta name="theme-color">`, offline theme switching, `prefers-reduced-motion: reduce`, and WCAG AA contrast tokens.
+  - **Match Selector Strip:** Responsive category tabs (`Demo`, `Live Matches`, `Upcoming`, `Results`), on-demand refresh (zero background polling), honest empty state (`"No live matches right now. You can explore our live cricket simulation."` + `"Watch Demo Match"`).
 - **Supporting Product Enhancements (Zero AI / Zero Backend Changes):**
   - **What You Missed** incremental reconnect summary (`client/src/lib/matchInsights.ts`, `WhatYouMissedBanner.tsx`): summarizes deliveries, runs, wickets, fours, sixes, wides/no-balls, legal balls, before/after scores, chase status, and up to 5 highlights after genuine reconnects (supports `800+` missed balls in O(1) memory, never mixes innings or match cycles, dismissible).
   - **Match Insights** (single compact collapsible section, collapsed by default, rule-based — no AI): **Explain Score** (simple English + 10-term cricket glossary, works offline), **Chase Situation** (legal-ball math + transparent pressure indicator: `On pace`, `Needs to accelerate`, `High scoring pressure`), and **Recent Momentum** (compares the latest two completed 6-legal-ball overs from loaded data only, extras included).
@@ -91,6 +96,10 @@ Key variables:
 - `GEMINI_BATCH_TIMEOUT_MS` — Timeout per batch call (default `45000` ms)
 - `ADMIN_EMAIL` / `ADMIN_PASSWORD` — Used **only** by `npm run seed:admin`
 - `DEMO_FAN_EMAIL` / `DEMO_FAN_PASSWORD` — Optional demo fan provisioned by `npm run seed:admin`
+- `CRICKET_API_KEY` — Optional free-tier CricketData.org API key (backend-only; leave empty to run simulation-only with honest empty state on real cricket tabs)
+- `CRICKET_DATA_PROVIDER` / `EXTERNAL_CRICKET_BASE_URL` — Defaults to `cricketdata` / `https://api.cricapi.com/v1`
+- `EXTERNAL_CRICKET_DAILY_BUDGET` — UTC daily call cap (default `90`, reserving headroom on CricketData.org's `100 hits/day` free plan)
+- `EXTERNAL_CRICKET_CACHE_TTL_MS` / `EXTERNAL_CRICKET_SCORECARD_TTL_MS` / `EXTERNAL_CRICKET_TIMEOUT_MS` — Defaults `900000` (15m), `300000` (5m), `8000` (8s)
 
 ### 4. Provision Admin & Demo Match
 ```bash
@@ -164,6 +173,13 @@ Open `http://localhost:5000` (single container serves the REST API, WebSocket hu
 
 Supporting endpoints: `GET /api/auth/me`, `GET /api/matches/:id`, `GET /api/matches/:id/predictions/me`, `GET /api/matches/:id/chat`, `GET /api/ai/status`.
 
+Additive real-cricket endpoints (branch `feature/real-cricket-and-dual-theme`, backend-only API key, zero changes to `/api/matches/*` or `/ws`):
+
+| Method | Endpoint | Auth | Notes |
+|---|---|---|---|
+| `GET` | `/api/cricket/matches?category=live\|upcoming\|completed` | Public | Returns cached normalized external matches (`configured: false, status: "unconfigured"` when `CRICKET_API_KEY` unset; `400` bad category) |
+| `GET` | `/api/cricket/matches/:externalId/scorecard` | Public | Returns cached normalized external scorecard (`400` bad ID, `429` quota/rate limit, `504` timeout, `503` unconfigured/unavailable) |
+
 ---
 
 ## Feature Completion Status
@@ -172,7 +188,8 @@ See [REQUIREMENTS.md](./REQUIREMENTS.md) and [TEST_REPORT.md](./TEST_REPORT.md) 
 - **M1, M4, M5, M6.1, M6.2, M7 (automated/Playwright):** Implemented and verified against MongoDB Atlas & `gemini-3.5-flash-lite` (plus live Render deployment audit). Local hardening updates include bounded initial ball loading (`?recent=120`), streaming WS cursor replay, per-cycle `AskMatchPanel` reset with snapshot labels, and `AuthModal` keyboard focus trapping.
 - **M2.1 & M3.4 Timing SLAs:** **PARTIAL** — local 50-client WS load tests pass well under limits (`0` missing/dup/ooo, `0` violations), and a live Render sample showed max interval `2,662 ms` (`0 > 3s`), while the earlier home-laptop → remote Atlas 260-ball run saw `1/259` tick interval at `3,143 ms` and `3/260` WS frames `> 1,000 ms` (`max 2,418 ms`). Live Render one-way WS latency could not be NTP-verified from the local clock (`+7.9s` skew).
 - **M7.3 Manual Screen Reader:** Automated keyboard/focus/ARIA checks pass; manual NVDA/VoiceOver pass is `NOT VERIFIED`.
-- **Bonus — PWA with Offline Scorecard + Supporting UX Enhancements (`What You Missed` & `Match Insights`):** Committed (`0defcd8`), deployed live on Render, and verified in production (manifest, SW, icons, offline reload, read-only UI checks) plus locally (`70/70` Vitest, `12/12` Playwright). Targeted wording and status fixes verified locally pending next push.
+- **Bonus — PWA with Offline Scorecard + Supporting UX Enhancements (`What You Missed` & `Match Insights`):** Committed (`0defcd8`), deployed live on Render, and verified in production (manifest, SW, icons, offline reload, read-only UI checks) plus locally. Targeted wording and status fixes committed on `main` (`023880c`).
+- **Dual-Match Real Cricket Integration, Detailed Scorecard & Dark/Light/System Themes (`feature/real-cricket-and-dual-theme`):** Implemented and verified locally with mocked tests (`15/15` Vitest `77/77`, `15/15` Playwright) plus a limited 5-hit genuine CricketData.org smoke check (**not yet committed, merged, or deployed**). Live CricketData.org calls require setting `CRICKET_API_KEY` on the backend.
 - **G1, G2, Push Notifications & Voice Ask:** Intentionally not implemented.
 
 ### How Evaluators Can Test PWA & Match Insights
@@ -188,8 +205,9 @@ Full instructions: [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md).
 
 **Honest Limitations:**
 1. **Free-tier Gemini quota ceiling:** At 120 deliveries/call, continuous commentary uses ~`288` RPD out of `500` RPD, leaving ~`212` RPD for Chat Moderation & Ask the Match. Heavy concurrent evaluation traffic can still exhaust free-tier RPD; `AiQuotaUsage` enforces a hard `300` RPD cap and falls back honestly to labeled `factual-fallback`.
-2. **Fail-closed chat moderation:** When `GEMINI_API_KEY` is missing or unreachable, chat safely returns HTTP `503` rather than letting unmoderated text through.
-3. **Single-node WebSocket state & rate limiter:** Designed cleanly for a single always-on Node instance (handles 50+ concurrent clients in milliseconds). Multi-instance scaling requires Redis Pub/Sub and distributed rate limiting (see [ARCHITECTURE.md](./ARCHITECTURE.md)).
-4. **Render free-tier sleep:** Render's `free` plan sleeps after 15 minutes idle, which pauses continuous simulation until woken (30–60s cold start). An always-on plan or keep-alive ping is required for continuous 24/7 operation through January 31, 2027.
-5. **MongoDB Atlas M0 (512 MB) storage growth:** At 24/7 continuous play (`34,560` balls/day, zero automatic deletion), projected data + index storage exceeds `512 MB` in **~15–30 days** (~`1.0 GB` compressed / `1.77 GB` logical over 37 days through Jan 31, 2027). See the storage sustainability assessment in [TEST_REPORT.md](./TEST_REPORT.md).
-6. **24-hour soak & manual screen-reader test:** An ~11.2-minute continuous run (`260/260` genuine Gemini) and live Render spot-checks passed, but a 24-hour unattended soak and manual NVDA/VoiceOver session have not been run.
+2. **Real cricket (CricketData.org) free-tier terms & latency:** Demo mode (`Live Simulation`) is always active and independent; Real Cricket mode uses CricketData.org's `100 hits/day` Lifetime Free tier (`90` daily app cap persisted atomically in MongoDB `ExternalApiQuota`, **fail-closed** if DB is unavailable). Registered free-tier responses carry ~30s+ lag (delayed summary data, no sub-second ball-by-ball push), are intended for personal/non-commercial/prototype use with visible attribution to CricketData.org, and prohibit key sharing, multi-account credit farming, or heavy commercial scraping/redistribution. Upgrading to a paid CricketData.org plan is required for commercial or high-volume real-cricket usage.
+3. **Fail-closed chat moderation:** When `GEMINI_API_KEY` is missing or unreachable, chat safely returns HTTP `503` rather than letting unmoderated text through.
+4. **Single-node WebSocket state & rate limiter:** Designed cleanly for a single always-on Node instance (handles 50+ concurrent clients in milliseconds). Multi-instance scaling requires Redis Pub/Sub and distributed rate limiting (see [ARCHITECTURE.md](./ARCHITECTURE.md)).
+5. **Render free-tier sleep:** Render's `free` plan sleeps after 15 minutes idle, which pauses continuous simulation until woken (30–60s cold start). An always-on plan or keep-alive ping is required for continuous 24/7 operation through January 31, 2027.
+6. **MongoDB Atlas M0 (512 MB) storage growth:** At 24/7 continuous play (`34,560` balls/day, zero automatic deletion), projected data + index storage exceeds `512 MB` in **~15–30 days** (~`1.0 GB` compressed / `1.77 GB` logical over 37 days through Jan 31, 2027). See the storage sustainability assessment in [TEST_REPORT.md](./TEST_REPORT.md).
+7. **24-hour soak & manual screen-reader test:** An ~11.2-minute continuous run (`260/260` genuine Gemini) and live Render spot-checks passed, but a 24-hour unattended soak and manual NVDA/VoiceOver session have not been run.

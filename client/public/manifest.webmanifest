@@ -7,8 +7,8 @@
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#050b18",
-  "theme_color": "#050b18",
+  "background_color": "#060d18",
+  "theme_color": "#060d18",
   "categories": ["sports", "entertainment"],
   "icons": [
     {

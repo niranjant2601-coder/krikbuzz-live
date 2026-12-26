@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#050b18" />
+    <meta name="theme-color" content="#060d18" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Krikbuzz Live" />
@@ -11,6 +11,19 @@
     <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <title>Krikbuzz Live — Real-Time Cricket Match Centre with AI</title>
+    <script>
+      (function () {
+        try {
+          var pref = localStorage.getItem('krikbuzz_theme') || 'system';
+          var isDark = pref === 'dark' || (pref === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var root = document.documentElement;
+          root.classList.remove('dark', 'light');
+          root.classList.add(isDark ? 'dark' : 'light');
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', isDark ? '#060d18' : '#f5f7fa');
+        } catch (e) {}
+      })();
+    </script>
     <meta
       name="description"
       content="Real-time T20 cricket scoreboard, ball-by-ball AI commentary, over predictions, live leaderboard, moderated fan chat, and Ask the Match assistant."

@@ -122,8 +122,8 @@ test.describe('Bonus PWA — Offline Scorecard (Production Build, Zero Quota)', 
     expect(manifest.name).toBe('Krikbuzz Live');
     expect(manifest.short_name).toBe('Krikbuzz');
     expect(manifest.display).toBe('standalone');
-    expect(manifest.theme_color).toBe('#050b18');
-    expect(manifest.background_color).toBe('#050b18');
+    expect(manifest.theme_color).toBe('#060d18');
+    expect(manifest.background_color).toBe('#060d18');
     expect(manifest.start_url).toBe('/');
     expect(Array.isArray(manifest.icons)).toBe(true);
     expect(manifest.icons.length).toBeGreaterThanOrEqual(3);

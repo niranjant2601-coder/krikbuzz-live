@@ -1,15 +1,19 @@
 /** @type {import('tailwindcss').Config} */
 export default {
+  darkMode: 'class',
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {
     extend: {
       colors: {
         navy: {
-          950: '#050b18',
-          900: '#081226',
-          850: '#0d1a36',
-          800: '#122246',
-          700: '#1c3260'
+          950: 'rgb(var(--color-bg) / <alpha-value>)',
+          900: 'rgb(var(--color-surface) / <alpha-value>)',
+          850: 'rgb(var(--color-secondary) / <alpha-value>)',
+          800: 'rgb(var(--color-elevated) / <alpha-value>)',
+          700: 'rgb(var(--color-subtle) / <alpha-value>)'
+        },
+        brand: {
+          DEFAULT: 'rgb(var(--color-accent) / <alpha-value>)'
         }
       },
       fontFamily: {

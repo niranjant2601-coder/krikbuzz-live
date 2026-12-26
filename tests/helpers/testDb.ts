@@ -11,6 +11,7 @@ import { PredictionModel } from '../../server/src/models/Prediction.js';
 import { ChatMessageModel } from '../../server/src/models/ChatMessage.js';
 import { AiCommentaryModel } from '../../server/src/models/AiCommentary.js';
 import { AiQuotaUsageModel } from '../../server/src/models/AiQuotaUsage.js';
+import { ExternalApiQuotaModel } from '../../server/src/models/ExternalApiQuota.js';
 import { PrivateStagedDeliveryModel } from '../../server/src/models/PrivateStagedDelivery.js';
 import { SequenceCounterModel } from '../../server/src/models/SequenceCounter.js';
 import { setTestBatchAdapter, resetBatchQuotaStateForTest } from '../../server/src/services/batchCommentary.service.js';
@@ -67,6 +68,7 @@ export async function clearTestDatabase(): Promise<void> {
     ChatMessageModel.deleteMany({}),
     AiCommentaryModel.deleteMany({}),
     AiQuotaUsageModel.deleteMany({}),
+    ExternalApiQuotaModel.deleteMany({}),
     PrivateStagedDeliveryModel.deleteMany({}),
     SequenceCounterModel.deleteMany({})
   ]);

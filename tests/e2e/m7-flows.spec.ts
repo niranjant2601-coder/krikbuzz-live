@@ -294,9 +294,10 @@ test.describe('M7 Controlled Browser Flows (Mocked AI, Zero Quota)', () => {
     await expect(dialog).toHaveCount(0);
     await expect(joinBtn).toBeFocused();
 
-    // Focus trap: Shift+Tab from first button wraps to last focusable inside dialog
+    // Focus trap: wait for initial input focus, then Shift+Tab from first button wraps to last focusable
     await joinBtn.click();
     await expect(dialog).toBeVisible();
+    await expect(page.getByLabel('Display name')).toBeFocused();
     const closeBtn = dialog.getByRole('button', { name: 'Close dialog' });
     const submitBtn = dialog.locator('button[type="submit"]');
     await closeBtn.focus();

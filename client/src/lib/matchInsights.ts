@@ -283,6 +283,31 @@ export function pluralize(count: number, singular: string, plural = `${singular}
   return count === 1 ? singular : plural;
 }
 
+/**
+ * Selects the latest deliveries for the scoreboard pill strip strictly scoped
+ * to the active match cycle and innings, deduplicated by seq and ordered
+ * chronologically (oldest -> latest on the right).
+ */
+export function selectRecentInningsDeliveries(
+  recentBalls: DeliveryPayload[],
+  matchCycleId: string,
+  currentInnings: 1 | 2,
+  limit = 12
+): DeliveryPayload[] {
+  const bySeq = new Map<number, DeliveryPayload>();
+  for (const ball of recentBalls) {
+    if (ball.matchCycleId !== matchCycleId || ball.innings !== currentInnings) {
+      continue;
+    }
+    if (!bySeq.has(ball.seq)) {
+      bySeq.set(ball.seq, ball);
+    }
+  }
+  return Array.from(bySeq.values())
+    .sort((a, b) => a.seq - b.seq)
+    .slice(-Math.max(1, limit));
+}
+
 export function buildScoreExplanation(match: MatchSummary, isOffline = false): string[] {
   const activeInn = match.currentInnings === 2 && match.innings[1] ? match.innings[1] : match.innings[0];
   const team = activeInn.battingTeam.name;

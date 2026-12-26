@@ -8,7 +8,8 @@ import {
   captureRecoveryBaseline,
   createRecoveryAccumulator,
   finalizeMissedSummary,
-  recordRecoveryDelivery
+  recordRecoveryDelivery,
+  selectRecentInningsDeliveries
 } from '../../client/src/lib/matchInsights.js';
 
 function makeInnings(overrides: Partial<InningsSnapshot> = {}): InningsSnapshot {
@@ -459,5 +460,40 @@ describe('Match Insights — Recent Momentum', () => {
     expect(res.latestOver?.runs).toBe(6);
     expect(res.previousOver).toBeNull();
     expect(res.headline).toContain('Need one more completed over');
+  });
+});
+
+describe('Scoreboard Recent Deliveries — Active Cycle & Innings Scoping', () => {
+  it('shows only the 4 legal balls and 1 wide from innings 2, excluding innings 1 and prior cycles', () => {
+    const balls = [
+      // Prior cycle innings 2 (must be excluded)
+      makeBall(10, { matchCycleId: 'c0', innings: 2, totalRuns: 6, eventLabel: '6' }),
+      // Current cycle innings 1 (must be excluded once innings 2 starts!)
+      ...Array.from({ length: 12 }, (_, idx) =>
+        makeBall(11 + idx, { matchCycleId: 'c1', innings: 1, totalRuns: 1, eventLabel: '1' })
+      ),
+      // Current cycle innings 2: 4 legal balls + 1 wide (+ duplicate seq 25)
+      makeBall(23, { matchCycleId: 'c1', innings: 2, legalBall: true, eventLabel: '4', totalRuns: 4, isBoundaryFour: true }),
+      makeBall(24, { matchCycleId: 'c1', innings: 2, legalBall: false, extraType: 'wide', extraRuns: 1, totalRuns: 1, eventLabel: '1wd' }),
+      makeBall(25, { matchCycleId: 'c1', innings: 2, legalBall: true, eventLabel: '•', totalRuns: 0 }),
+      makeBall(25, { matchCycleId: 'c1', innings: 2, legalBall: true, eventLabel: '•', totalRuns: 0 }),
+      makeBall(26, { matchCycleId: 'c1', innings: 2, legalBall: true, eventLabel: '2', totalRuns: 2 }),
+      makeBall(27, { matchCycleId: 'c1', innings: 2, legalBall: true, eventLabel: '6', totalRuns: 6, isBoundarySix: true })
+    ];
+
+    const result = selectRecentInningsDeliveries(balls, 'c1', 2, 12);
+    expect(result.map((b) => b.seq)).toEqual([23, 24, 25, 26, 27]);
+    expect(result.map((b) => b.eventLabel)).toEqual(['4', '1wd', '•', '2', '6']);
+  });
+
+  it('caps at the latest 12 deliveries in ascending chronological order and resets on new cycle', () => {
+    const balls = Array.from({ length: 18 }, (_, i) =>
+      makeBall(100 + i, { matchCycleId: 'c2', innings: 1, eventLabel: `${i}` })
+    ).reverse(); // intentionally unsorted input
+
+    const result = selectRecentInningsDeliveries(balls, 'c2', 1, 12);
+    expect(result).toHaveLength(12);
+    expect(result.map((b) => b.seq)).toEqual(Array.from({ length: 12 }, (_, i) => 106 + i));
+    expect(selectRecentInningsDeliveries(balls, 'c3', 1, 12)).toEqual([]);
   });
 });

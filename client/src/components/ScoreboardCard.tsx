@@ -1,6 +1,6 @@
 import { Activity, MapPin, ShieldAlert, Trophy, WifiOff } from 'lucide-react';
 import type { DeliveryPayload, MatchSummary } from '@krikbuzz/shared';
-import { pluralize } from '../lib/matchInsights.js';
+import { pluralize, selectRecentInningsDeliveries } from '../lib/matchInsights.js';
 
 interface ScoreboardCardProps {
   match: MatchSummary | null;
@@ -72,10 +72,12 @@ export function ScoreboardCard({
   const striker = activeInnings.batters.find((b) => b.playerId === activeInnings.strikerId);
   const nonStriker = activeInnings.batters.find((b) => b.playerId === activeInnings.nonStrikerId);
   const bowler = activeInnings.bowlers.find((b) => b.playerId === activeInnings.currentBowlerId);
-  const lastTwelve = recentBalls
-    .filter((b) => b.matchCycleId === match.matchCycleId)
-    .slice(0, 12)
-    .reverse();
+  const lastTwelve = selectRecentInningsDeliveries(
+    recentBalls,
+    match.matchCycleId,
+    match.currentInnings,
+    12
+  );
 
   const formattedSavedAt = lastSavedAt
     ? new Date(lastSavedAt).toLocaleString([], {
@@ -104,7 +106,7 @@ export function ScoreboardCard({
           ) : (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-bold uppercase tracking-wider text-emerald-300">
               <Activity className="h-3 w-3" aria-hidden="true" />
-              {match.status === 'completed' ? 'Result' : 'Live'}
+              {match.status === 'completed' ? 'Result · Simulation' : 'Live Simulation'}
             </span>
           )}
           <span className="font-semibold text-white">{match.format}</span>

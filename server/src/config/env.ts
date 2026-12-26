@@ -44,7 +44,14 @@ export function getEnv() {
     adminName: process.env.ADMIN_NAME || 'Match Admin',
     demoFanEmail: (process.env.DEMO_FAN_EMAIL || '').trim().toLowerCase(),
     demoFanPassword: process.env.DEMO_FAN_PASSWORD || '',
-    demoFanName: process.env.DEMO_FAN_NAME || 'Demo Fan'
+    demoFanName: process.env.DEMO_FAN_NAME || 'Demo Fan',
+    cricketDataProvider: (process.env.CRICKET_DATA_PROVIDER || 'cricketdata').trim().toLowerCase(),
+    cricketApiKey: (process.env.CRICKET_API_KEY || '').trim(),
+    externalCricketBaseUrl: (process.env.EXTERNAL_CRICKET_BASE_URL || 'https://api.cricapi.com/v1').replace(/\/$/, ''),
+    externalCricketDailyBudget: parseIntEnv('EXTERNAL_CRICKET_DAILY_BUDGET', 90),
+    externalCricketCacheTtlMs: parseIntEnv('EXTERNAL_CRICKET_CACHE_TTL_MS', 900000),
+    externalCricketScorecardTtlMs: parseIntEnv('EXTERNAL_CRICKET_SCORECARD_TTL_MS', 300000),
+    externalCricketTimeoutMs: parseIntEnv('EXTERNAL_CRICKET_TIMEOUT_MS', 8000)
   };
 }
 

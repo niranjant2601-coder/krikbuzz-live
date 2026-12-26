@@ -568,3 +568,82 @@ Applied targeted fixes identified in the independent pre-submission audit on top
 | `npx playwright test tests/e2e/m7-flows.spec.ts` | **`5/5` passed** (`15.1s`) |
 | `npx playwright test tests/e2e/pwa-offline.spec.ts` | **`5/5` passed** (`12.8s`) |
 | `npx playwright test tests/e2e/match-insights.spec.ts` | **`2/2` passed** (`8.7s`) |
+
+---
+
+## 21. Dual-Match Real Cricket, Detailed Scorecard & Dual Theme Verification (`feature/real-cricket-and-dual-theme`, December 26, 2026)
+
+Implemented on local branch **`feature/real-cricket-and-dual-theme`** (branched cleanly from `023880c`; **`main` and `origin/main` untouched**, uncommitted, not merged, not deployed). Zero live Gemini or CricketData.org API quota consumed.
+
+### Bundle Size Comparison (`023880c` → `feature/real-cricket-and-dual-theme`)
+| Asset | Baseline (`023880c`) | New Build | Delta |
+|---|---:|---:|---:|
+| `dist/index.html` | `1.48 kB` (`0.70 kB` gzip) | `2.10 kB` (`0.97 kB` gzip) | `+0.62 kB` (`+0.27 kB` gzip) |
+| `dist/assets/index-*.css` | `26.51 kB` (`5.59 kB` gzip) | `31.92 kB` (`6.62 kB` gzip) | `+5.41 kB` (`+1.03 kB` gzip) |
+| `dist/assets/index-*.js` | `294.73 kB` (`82.38 kB` gzip) | `321.77 kB` (`87.71 kB` gzip) | `+27.04 kB` (`+5.33 kB` gzip) |
+
+### Verification Results (Mocked External Cricket API, Zero Live Quota)
+| Check | Result | Notes |
+|---|---|---|
+| `npm run typecheck` | Exit `0` | Clean across `@krikbuzz/shared`, `@krikbuzz/server`, `@krikbuzz/client` |
+| `npm run lint` | Exit `0` | `0` errors, `0` warnings |
+| `npm run build` | Exit `0` | Built `shared`, `server`, `client`, and content-hashed `sw.js` |
+| Existing Vitest suites (`14/14` files) | **`70/70` passed** | WS 50-client load test: `avg=10.6 ms, p95=20 ms, max=20 ms, 0 missing/dup/ooo` |
+| `tests/api/externalCricket.test.ts` (Vitest) | **`6/6` passed** (`2.19s`) | Re-run after fixing 2 test-setup assertions (quota reset before `budget=1` test; `matchId === 'demo'`). Covers normalization, honest `null` missing stats, `unconfigured`, `400`, cache, `singleflight`, `504` timeout, `429` quota, `Retry-After` cooldown, stale fallback, completed permanent cache, demo isolation |
+| `tests/e2e/match-insights.spec.ts` | **`2/2` passed** | Unchanged tests passed against rebuilt `client/dist/` |
+| `tests/e2e/pwa-offline.spec.ts` | **`5/5` passed** | Updated manifest color assertion from `#050b18` → `#060d18` |
+| `tests/e2e/theme-and-match-centre.spec.ts` | **`3/3` passed** | Dark/Light/System + reload persistence + offline theme switching; 7 viewports (`320×568`, `360×800`, `375×667`, `390×844`, `768×1024`, `1366×768`, `1920×1080`) `<= 1px` overflow in **both** Dark and Light modes; unavailable state + `"Watch Demo Match"`; mocked real match isolates demo Chat/Predictions/Ask; 9 screenshots captured & visually inspected |
+| `tests/e2e/m7-flows.spec.ts` | **`5/5` passed** (`11.6s`) | Re-run after adding deterministic `expect(Display name).toBeFocused()` wait before `closeBtn.focus()` to eliminate a `setTimeout(..., 0)` focus race |
+| Secret scan | **CLEAN (`0` hits)** | Scanned 24 modified/new code, config, and test files for API keys, Atlas URIs, JWT secrets, and bearer tokens |
+
+### Visual Screenshot Polish Applied & Re-Verified
+- Hidden dead mobile `<` `>` scroll arrows on the single `Demo` card in `MatchSelectorStrip.tsx`.
+- Darkened Light Mode wicket pill (`html.light .bg-rose-500`) to `#e11d48` with white text for stronger WCAG AA contrast.
+- All 9 screenshots saved in gitignored `test-results/screenshots/` (`01-dark-home.png` through `09-real-cricket-unavailable.png`) and visually inspected via `read_file`.
+
+### Live vs. Mocked Honesty Notice
+- All external cricket API tests (`externalCricket.test.ts` and `theme-and-match-centre.spec.ts`) used **mocked** CricketData.org payloads.
+- Live calls to `https://api.cricapi.com/v1` require configuring a valid `CRICKET_API_KEY` on the backend. Without it, `/api/cricket/matches` honestly returns `configured: false, status: "unconfigured", matches: []`.
+
+---
+
+## 22. Targeted Real-Cricket Classification, Label Cleanup & Persistent Quota Verification (December 26, 2026)
+
+Implemented on `feature/real-cricket-and-dual-theme` after the earlier 5-hit genuine CricketData.org smoke check (**0 additional real Cricket API hits** and **0 live Gemini hits** consumed in this round; production Atlas untouched; uncommitted):
+
+1. **Match classification (`shared/src/types.ts`, `server/src/services/externalCricket.service.ts`):** Added `Interrupted`, `Cancelled`, and `Abandoned` alongside `Scheduled`, `Live`, `Innings Break`, `Rain Delay`, `Delayed`, `Completed`, and `Data Unavailable`. Terminal states override scores; rain-delayed/interrupted matches with scores route to `live` (never `upcoming`); stale historical entries route to `Data Unavailable`; inconsistent `matchStarted: true` flags with `"Match starts at..."` become `Scheduled`; ambiguous non-empty score arrays are never assumed `Live`; naive `dateTimeGMT` values append `'Z'` for accurate IST display.
+2. **Innings label cleanup (`normalizeInningLabel`):** Cleans unambiguous single-team labels (`"uzbekistan Inning 1"` → `"Uzbekistan Innings 1"`) and preserves malformed multi-team strings (`"Thailand,Uzbekistan Inning 1"`) verbatim without guessing.
+3. **Persistent atomic quota protection (`server/src/models/ExternalApiQuota.ts`, `server/src/services/cricketDataCache.service.ts`):** MongoDB-backed UTC daily budget (`<provider>:YYYY-MM-DD`, never local midnight) with conditional atomic `findOneAndUpdate` reservations before every upstream HTTP request (incl. upcoming top-ups, scorecards, failures, retries), `$max` reconciliation with provider-reported `hitsToday`, persisted `Retry-After` cooldowns, and stale-cache fallback on exhaustion. Completely separate from Gemini's `AiQuotaUsage`.
+4. **UX & sorting (`client/src/components/MatchSelectorStrip.tsx`, `ExternalMatchView.tsx`):** Deterministic sorting (upcoming soonest-first, completed newest-first, live prioritized by active status), IST timestamps across cards, distinct `Rain Delay` / `Interrupted` / `Cancelled` / `Abandoned` badges.
+
+### Final Sequential Verification (`0` Real Cricket / `0` Live Gemini Hits)
+| Check | Result | Notes |
+|---|---|---|
+| `npm run typecheck` | Exit `0` | Clean across `shared`, `server`, `client` |
+| `npm run lint` | Exit `0` | `0` errors, `0` warnings |
+| `npm run build` | Exit `0` | `dist/index.html` `2.10 kB` (`0.97 kB` gzip), CSS `31.92 kB` (`6.62 kB` gzip), JS `323.43 kB` (`88.11 kB` gzip) |
+| `npm test` (Vitest, full single pass) | **`15/15` files, `77/77` tests passed** (`36.82s`) | `externalCricket.test.ts` **`7/7`** (incl. concurrent 10→3 race, restart persistence, `$max` reconciliation, stale/rain-delay/cancelled/abandoned/ambiguous classification, label cleanup); WS 50-client load **`avg=9.4 ms, p95=13 ms, max=13 ms, 0 missing/dup/ooo`** |
+| `npx playwright test` (all 4 suites) | **`15/15` passed** (`37.1s`) | `m7-flows` `5/5`, `match-insights` `2/2`, `pwa-offline` `5/5`, `theme-and-match-centre` `3/3` |
+| Secret scan | **CLEAN (`0` hits)** | Checked all 32 modified & untracked files (incl. explicit API-key pattern) |
+
+---
+
+## 23. Final Pre-Release Corrections & Release Gate Verification (December 26, 2026)
+
+1. **Recent Deliveries active-innings scoping (`client/src/lib/matchInsights.ts`, `ScoreboardCard.tsx`):**
+   - Confirmed bug: `ScoreboardCard` previously filtered only by `matchCycleId`, allowing tail deliveries from Innings 1 to appear during early Innings 2.
+   - Added pure `selectRecentInningsDeliveries()` filtering by both `matchCycleId` and `currentInnings`, deduplicating by `seq`, sorting chronologically ascending, and capping at latest `12`. Complete commentary history, WebSocket replay, and offline snapshots remain untouched.
+2. **Fail-closed external API quota guard (`server/src/services/cricketDataCache.service.ts`, `externalCricket.service.ts`):**
+   - Removed silent in-memory bypass when MongoDB is disconnected or throws inside `canCall()` / `reserveCall()`; now returns `quota_unavailable` (`0` upstream HTTP calls; serves permitted stale cache marked `isStale: true`, or HTTP `503` for uncached scorecards) without disrupting the demo simulator.
+3. **Production readiness & CricketData.org terms check:**
+   - Verified `package.json`, `Dockerfile`, and `render.yaml` invoke only `node server/dist/index.js` (zero mock preview launcher references).
+   - Verified CricketData.org Lifetime Free tier terms (`100 hits/day`, ~30s registered lag, non-commercial/personal/prototype intent, attribution required, key sharing / credit farming / heavy redistribution prohibited).
+
+### Final Single-Pass Release Checks (`0` Live Cricket / `0` Live Gemini Hits)
+| Check | Result | Notes |
+|---|---|---|
+| `npm run typecheck` | Exit `0` | Clean across `shared`, `server`, `client` |
+| `npm run lint` | Exit `0` | `0` errors, `0` warnings |
+| `npm run build` | Exit `0` | `dist/index.html` `2.10 kB` (`0.97 kB` gzip), CSS `31.92 kB` (`6.62 kB` gzip), JS `323.60 kB` (`88.17 kB` gzip) |
+| `npm test` (Vitest) | **`15/15` files, `80/80` tests passed** (`37.52s`) | Incl. `matchInsights.test.ts` `17/17` (+2 Recent Deliveries regression tests), `externalCricket.test.ts` `8/8` (+1 DB-disconnect fail-closed test), WS 50-client load **`avg=12.4 ms, p95=24 ms, max=24 ms, 0 missing/dup/ooo`** |
+| Playwright (all 4 suites) | **`15/15` passed** (`37.6s`) | `m7-flows` `5/5`, `match-insights` `2/2`, `pwa-offline` `5/5`, `theme-and-match-centre` `3/3` |

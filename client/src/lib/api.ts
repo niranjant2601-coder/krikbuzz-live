@@ -2,6 +2,8 @@ import type {
   AuthResponse,
   ChatMessagePayload,
   DeliveryPayload,
+  ExternalMatchesResponse,
+  ExternalScorecard,
   LeaderboardEntry,
   MatchSummary,
   PredictionBucket,
@@ -144,5 +146,15 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({ action })
       }
+    ),
+
+  getExternalMatches: (category?: 'live' | 'upcoming' | 'completed') => {
+    const query = category ? `?category=${encodeURIComponent(category)}` : '';
+    return request<ExternalMatchesResponse>(`/api/cricket/matches${query}`);
+  },
+
+  getExternalScorecard: (externalId: string) =>
+    request<{ scorecard: ExternalScorecard }>(
+      `/api/cricket/matches/${encodeURIComponent(externalId)}/scorecard`
     )
 };

@@ -247,3 +247,33 @@ All four enhancements live strictly on the frontend in pure TypeScript (`client/
    - Groups already-loaded `balls` strictly matching active `matchCycleId` and `innings` (deduped by `seq`; zero extra fetches).
    - Counts only genuinely completed overs (`legalBalls === 6`), summing `totalRuns` (including extras), wickets, fours, and sixes, and compares the latest two completed overs. Handles `0` and `1` completed overs honestly.
    - Performance impact: `+20.72 kB` raw (`+4.13 kB` gzip) JS and `+0.91 kB` raw (`+0.13 kB` gzip) CSS.
+
+---
+
+## 10. Dual-Match Real Cricket Architecture & Theme System (`feature/real-cricket-and-dual-theme`)
+
+### Real Cricket Provider Abstraction (`server/src/services/cricketProvider.types.ts`, `cricketDataCache.service.ts`, `externalCricket.service.ts`)
+- **Provider selected:** **CricketData.org / CricAPI v1** (`https://api.cricapi.com/v1`) — lifetime `$0/month` free tier (no credit card), **`100 hits/day`**, covering international/IPL/domestic/women's matches, schedules, scores, and scorecards (`currentMatches`, `match_scorecard`). Free-tier data carries a few-minutes lag (near-live/delayed). Rejected alternatives: **Sportmonks Cricket** (14-day trial only; paid plans from `€29/mo`) and **Entity Sport** (dev/test sandbox only; paid plans from `$150/mo`).
+- **Quota math vs `100 hits/day` free tier (continuous single-endpoint polling):**
+
+| Poll Interval | Calls / Day | Free Tier Fit |
+|---:|---:|---|
+| `15s` | `5,760` | Exceeds by 57.6× |
+| `30s` | `2,880` | Exceeds by 28.8× |
+| `60s` | `1,440` | Exceeds by 14.4× |
+| `120s` | `720` | Exceeds by 7.2× |
+| `300s` (5 min) | `288` | Exceeds by 2.9× |
+| `900s` (15 min) | `96` | Fits (on-demand only: `90` budget cap) |
+
+- **Design choices:**
+  - Strictly additive routes under `/api/cricket/*`; zero changes to `/api/matches/*` or `/ws`.
+  - **On-demand fetching only** (zero background polling) + `CricketDataCache` (`15m` match list TTL, `5m` live scorecard TTL, permanent cache for completed/abandoned/cancelled matches) + `singleflight` concurrent request deduplication so simultaneous users never multiply outbound calls.
+  - **Persistent atomic quota (`ExternalApiQuota` MongoDB model + `ProviderQuotaManager`):** Keyed strictly by UTC date (`<provider>:YYYY-MM-DD`, never local midnight) to match CricketData.org's reset schedule. Atomically reserves quota via conditional `findOneAndUpdate` **before** every upstream HTTP request (including `currentMatches`, `/matches` upcoming top-up, scorecards, failures, timeouts, and retries), reconciles provider-reported `hitsToday`/`hitsLimit` using `$max`, persists `Retry-After` cooldowns across restarts, and **fails closed** (`quota_unavailable`) if MongoDB is disconnected or throws so disconnects can never silently reset or bypass the `90`/day budget. Serves permitted stale cached data marked `isStale: true` when quota is exhausted or unavailable without affecting `AiQuotaUsage` or the demo simulator.
+  - **Conservative match classification & label normalization:** Terminal states (`Abandoned`, `Cancelled`, `Completed`) always override score arrays; confirmed `Rain Delay` / `Interrupted` matches with existing scores appear under `live` (never `upcoming`); stale historical fixtures become `Data Unavailable`; inconsistent `matchStarted: true` flags with `"Match starts at..."` become `Scheduled`; ambiguous non-empty score arrays are never assumed `Live`; naive `dateTimeGMT` values append `'Z'` for accurate IST conversion; unambiguous inning labels normalize (`"uzbekistan Inning 1"` → `"Uzbekistan Innings 1"`) while malformed multi-team strings (`"Thailand,Uzbekistan Inning 1"`) stay verbatim without guessing.
+  - `ExternalMatchView` strictly isolates real matches from demo Predictions, Fan Chat, AI Commentary, and Ask the Match so real and simulated data never mix.
+  - API key (`CRICKET_API_KEY`) lives exclusively on the backend; never bundled into `client/dist/` or exposed in responses.
+
+### Dual Theme System (`client/index.html`, `client/tailwind.config.js`, `client/src/index.css`, `useTheme.ts`, `ThemeSwitcher.tsx`)
+- Supports **Dark** (`#060D18 / #0F1B32 / #14233B / #10B981 / #F8FAFC / #94A3B8 / #24334A`), **Light** (`#F5F7FA / #FFFFFF / #F0F4F8 / #047857 / #111827 / #475569 / #E2E8F0`), and **System** (`prefers-color-scheme` listener).
+- Tailwind `darkMode: 'class'` mapped to CSS custom properties; synchronous inline script in `client/index.html` applies stored preference before first paint (zero FOUC).
+- Persists preference in `localStorage` (`krikbuzz_theme`), updates `<meta name="theme-color">` dynamically (`#060d18` / `#f5f7fa`), switches cleanly offline, respects `prefers-reduced-motion: reduce`, and applies WCAG AA Light Mode overrides (including `#047857` primary, `#0284c7` four pill, `#e11d48` wicket pill with white text).
