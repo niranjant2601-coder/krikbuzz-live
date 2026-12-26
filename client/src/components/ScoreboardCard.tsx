@@ -1,10 +1,12 @@
-import { Activity, MapPin, ShieldAlert, Trophy } from 'lucide-react';
+import { Activity, MapPin, ShieldAlert, Trophy, WifiOff } from 'lucide-react';
 import type { DeliveryPayload, MatchSummary } from '@krikbuzz/shared';
 
 interface ScoreboardCardProps {
   match: MatchSummary | null;
   recentBalls: DeliveryPayload[];
   loading: boolean;
+  isOffline?: boolean;
+  lastSavedAt?: string | null;
 }
 
 function getBallPillClass(ball: DeliveryPayload): string {
@@ -16,7 +18,28 @@ function getBallPillClass(ball: DeliveryPayload): string {
   return 'bg-navy-700 text-slate-100 border-slate-600';
 }
 
-export function ScoreboardCard({ match, recentBalls, loading }: ScoreboardCardProps) {
+export function ScoreboardCard({
+  match,
+  recentBalls,
+  loading,
+  isOffline = false,
+  lastSavedAt = null
+}: ScoreboardCardProps) {
+  if (!loading && !match && isOffline) {
+    return (
+      <section
+        className="glass-card rounded-2xl border-amber-500/30 p-6 text-center sm:p-8"
+        aria-label="Offline scorecard unavailable"
+      >
+        <WifiOff className="mx-auto mb-3 h-9 w-9 text-amber-400" aria-hidden="true" />
+        <h2 className="text-base font-bold text-white">No saved scorecard available offline</h2>
+        <p className="mx-auto mt-1.5 max-w-md text-xs text-slate-400">
+          Connect to the internet once to load and save the latest public scorecard on this device.
+        </p>
+      </section>
+    );
+  }
+
   if (loading || !match) {
     return (
       <section className="glass-card rounded-2xl p-5 sm:p-6" aria-busy="true" aria-label="Loading live scoreboard">
@@ -53,18 +76,36 @@ export function ScoreboardCard({ match, recentBalls, loading }: ScoreboardCardPr
     .slice(0, 12)
     .reverse();
 
+  const formattedSavedAt = lastSavedAt
+    ? new Date(lastSavedAt).toLocaleString([], {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+      })
+    : null;
+
   return (
     <section
       className="glass-card overflow-hidden rounded-2xl shadow-xl shadow-black/30"
-      aria-label="Live Match Scoreboard"
+      aria-label={isOffline ? 'Saved Offline Match Scoreboard' : 'Live Match Scoreboard'}
     >
       {/* Top strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-gradient-to-r from-navy-850 via-navy-900 to-emerald-950/30 px-4 py-3 sm:px-6">
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-bold uppercase tracking-wider text-emerald-300">
-            <Activity className="h-3 w-3" aria-hidden="true" />
-            {match.status === 'completed' ? 'Result' : 'Live'}
-          </span>
+          {isOffline ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 px-2.5 py-0.5 font-bold uppercase tracking-wider text-amber-300">
+              <WifiOff className="h-3 w-3" aria-hidden="true" />
+              Saved (Offline)
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-bold uppercase tracking-wider text-emerald-300">
+              <Activity className="h-3 w-3" aria-hidden="true" />
+              {match.status === 'completed' ? 'Result' : 'Live'}
+            </span>
+          )}
           <span className="font-semibold text-white">{match.format}</span>
           <span className="text-slate-600" aria-hidden="true">•</span>
           <span className="inline-flex items-center gap-1 text-slate-400">
@@ -72,8 +113,22 @@ export function ScoreboardCard({ match, recentBalls, loading }: ScoreboardCardPr
             {match.venue}
           </span>
         </div>
-        <div className="text-[11px] font-medium text-slate-400">
-          Cycle #{match.cycleNumber} · Innings {match.currentInnings}/2
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-medium text-slate-400">
+          <span>
+            Cycle #{match.cycleNumber} · Innings {match.currentInnings}/2
+          </span>
+          {isOffline && (
+            <>
+              <span className="text-slate-600" aria-hidden="true">•</span>
+              <span className="tabular-nums text-amber-300/90">ID: {match.matchCycleId}</span>
+            </>
+          )}
+          {isOffline && formattedSavedAt && (
+            <>
+              <span className="text-slate-600" aria-hidden="true">•</span>
+              <span className="tabular-nums text-slate-300">Saved: {formattedSavedAt}</span>
+            </>
+          )}
         </div>
       </div>
 
@@ -91,7 +146,7 @@ export function ScoreboardCard({ match, recentBalls, loading }: ScoreboardCardPr
               </div>
               <div className="min-w-0">
                 <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Batting now
+                  {isOffline ? 'Last saved batting' : 'Batting now'}
                 </p>
                 <h2 className="truncate text-lg font-bold text-white sm:text-xl">
                   {activeInnings.battingTeam.name}
@@ -164,7 +219,10 @@ export function ScoreboardCard({ match, recentBalls, loading }: ScoreboardCardPr
               {match.status === 'completed' && match.resultText ? (
                 <p className="flex items-center gap-1.5 font-semibold text-emerald-300">
                   <Trophy className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>{match.resultText} — Next cycle restarting shortly</span>
+                  <span>
+                    {match.resultText}
+                    {isOffline ? ' (saved snapshot)' : ' — Next cycle restarting shortly'}
+                  </span>
                 </p>
               ) : match.currentInnings === 2 && match.target !== null ? (
                 <p className="font-medium text-amber-300">

@@ -21,6 +21,10 @@ Krikbuzz Live is a production-quality, real-time T20 cricket match centre featur
   - **Batched AI commentary:** Privately pre-generates upcoming simulated deliveries into an internal-only `PrivateStagedDelivery` collection (never exposed to public APIs, WebSockets, Ask the Match, or Predictions until release time) and generates **120 grounded commentary lines per Gemini API call** using compact `"1".."120"` IDs (`288` RPD projection, reserving **`212` RPD** for Chat & Ask on a 500 RPD free tier). Persistent daily quota accounting lives in MongoDB (`AiQuotaUsage`), counting every attempt, retry, and failure. Auto-refills in the background when buffer drops below `30` balls. Scoreboard never waits for AI. Honest `fallback` labeling is preserved.
   - **Ask the Match:** Deterministic MongoDB stats builder, prompt-injection defense, unsupported-topic refusal, and numeric claim verification against verified facts JSON.
 - **M7 — Product Quality:** Mobile-first deep-navy & emerald UI, responsive `320×568`–`1920×1080` layout, loading skeletons, empty states, error/reconnect feedback, keyboard skip link, focus indicators, and ARIA live regions.
+- **Bonus — Installable PWA & Offline Scorecard:** Web app manifest (`Krikbuzz Live`, standalone, original SVG/PNG icons), build-time content-hashed service worker caching only static shell assets (never `/api/*`, `/ws`, `POST`, or auth tokens), public-only IndexedDB snapshot (`matchCycleId`, `lastSeq`, `savedAt`, teams, score, overs, CRR/target/RRR, batters/bowler, up to 18 recent deliveries), clear `"You're offline. Showing the last saved scorecard."` banner, disabled offline mutations/AI controls, empty-offline fallback state, and automatic WS reconnect sync on return online.
+- **Supporting Product Enhancements (Zero AI / Zero Backend Changes):**
+  - **What You Missed** incremental reconnect summary (`client/src/lib/matchInsights.ts`, `WhatYouMissedBanner.tsx`): summarizes deliveries, runs, wickets, fours, sixes, wides/no-balls, legal balls, before/after scores, chase status, and up to 5 highlights after genuine reconnects (supports `800+` missed balls in O(1) memory, never mixes innings or match cycles, dismissible).
+  - **Match Insights** (single compact collapsible section, collapsed by default, rule-based — no AI): **Explain Score** (simple English + 10-term cricket glossary, works offline), **Chase Situation** (legal-ball math + transparent pressure indicator: `On pace`, `Needs to accelerate`, `High scoring pressure`), and **Recent Momentum** (compares the latest two completed 6-legal-ball overs from loaded data only, extras included).
 
 ---
 
@@ -168,7 +172,13 @@ See [REQUIREMENTS.md](./REQUIREMENTS.md) and [TEST_REPORT.md](./TEST_REPORT.md) 
 - **M1, M4, M5, M6.1, M6.2, M7 (automated/Playwright):** Implemented and verified against MongoDB Atlas & `gemini-3.5-flash-lite` (plus live Render deployment audit). Local hardening updates include bounded initial ball loading (`?recent=120`), streaming WS cursor replay, per-cycle `AskMatchPanel` reset with snapshot labels, and `AuthModal` keyboard focus trapping.
 - **M2.1 & M3.4 Timing SLAs:** **PARTIAL** — local 50-client WS load tests pass well under limits (`0` missing/dup/ooo, `0` violations), and a live Render sample showed max interval `2,662 ms` (`0 > 3s`), while the earlier home-laptop → remote Atlas 260-ball run saw `1/259` tick interval at `3,143 ms` and `3/260` WS frames `> 1,000 ms` (`max 2,418 ms`). Live Render one-way WS latency could not be NTP-verified from the local clock (`+7.9s` skew).
 - **M7.3 Manual Screen Reader:** Automated keyboard/focus/ARIA checks pass; manual NVDA/VoiceOver pass is `NOT VERIFIED`.
-- **G1, G2 & Bonus:** Intentionally deferred pending mandatory scope completion.
+- **Bonus — PWA with Offline Scorecard + Supporting UX Enhancements (`What You Missed` & `Match Insights`):** Implemented locally and verified against the production build (`70/70` Vitest, `5/5` M7 Playwright, `5/5` PWA offline Playwright, `2/2` Match Insights Playwright); pending user approval to commit/push/redeploy.
+- **G1, G2, Push Notifications & Voice Ask:** Intentionally not implemented.
+
+### How Evaluators Can Test PWA & Match Insights
+1. **Offline Scorecard:** Build and run locally (`npm run build && npm start`) or open the deployed site once online so the service worker caches the shell and IndexedDB saves the public scorecard. In Chrome DevTools → **Network → Offline**, reload the page: `"You're offline. Showing the last saved scorecard."` appears with `Saved (Offline)`, `Last updated`, `matchCycleId`, batters/bowler, and disabled network actions.
+2. **What You Missed:** Go offline for ~10–15 seconds, then return online. After WS reconnect replays missed balls, the emerald **What You Missed** banner displays verified counts (click **Show details** for legal balls/wides/no-balls/highlights, or **×** to dismiss).
+3. **Match Insights:** Click the collapsed **Match Insights** bar directly beneath the scoreboard to inspect **Explain Score** (+ **Explain cricket terms** glossary), **Chase Situation** (2nd innings), and **Recent Momentum** (after 2 completed overs).
 
 ---
 

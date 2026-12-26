@@ -4,9 +4,10 @@ import { api } from '../lib/api.js';
 
 interface AdminControlsBarProps {
   matchId: string;
+  isOffline?: boolean;
 }
 
-export function AdminControlsBar({ matchId }: AdminControlsBarProps) {
+export function AdminControlsBar({ matchId, isOffline = false }: AdminControlsBarProps) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -33,7 +34,7 @@ export function AdminControlsBar({ matchId }: AdminControlsBarProps) {
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          disabled={busy}
+          disabled={busy || isOffline}
           onClick={() => void runAction('tick')}
           className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-navy-950 transition hover:bg-emerald-400 disabled:opacity-50"
         >
@@ -42,7 +43,7 @@ export function AdminControlsBar({ matchId }: AdminControlsBarProps) {
         </button>
         <button
           type="button"
-          disabled={busy}
+          disabled={busy || isOffline}
           onClick={() => void runAction('start')}
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-navy-850 px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-slate-500 disabled:opacity-50"
         >
@@ -51,7 +52,7 @@ export function AdminControlsBar({ matchId }: AdminControlsBarProps) {
         </button>
         <button
           type="button"
-          disabled={busy}
+          disabled={busy || isOffline}
           onClick={() => void runAction('pause')}
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-navy-850 px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-slate-500 disabled:opacity-50"
         >
@@ -60,7 +61,7 @@ export function AdminControlsBar({ matchId }: AdminControlsBarProps) {
         </button>
         <button
           type="button"
-          disabled={busy}
+          disabled={busy || isOffline}
           onClick={() => void runAction('reset')}
           className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/20 disabled:opacity-50"
         >

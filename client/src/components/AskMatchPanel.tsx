@@ -15,6 +15,7 @@ interface AskMatchPanelProps {
   matchId: string;
   matchCycleId?: string | null;
   currentSnapshotLabel?: string | null;
+  isOffline?: boolean;
 }
 
 const SUGGESTIONS = [
@@ -29,7 +30,8 @@ const SUGGESTIONS = [
 export function AskMatchPanel({
   matchId,
   matchCycleId = null,
-  currentSnapshotLabel = null
+  currentSnapshotLabel = null,
+  isOffline = false
 }: AskMatchPanelProps) {
   const [question, setQuestion] = useState('');
   const [loading, setLoading] = useState(false);
@@ -56,7 +58,7 @@ export function AskMatchPanel({
 
   const ask = async (q: string) => {
     const clean = q.trim();
-    if (!clean || loading) return;
+    if (!clean || loading || isOffline) return;
 
     const requestCycleId = activeCycleRef.current;
     const requestId = ++activeReqIdRef.current;
@@ -125,7 +127,7 @@ export function AskMatchPanel({
           <button
             key={s}
             type="button"
-            disabled={loading}
+            disabled={loading || isOffline}
             onClick={() => void ask(s)}
             className="rounded-full border border-slate-700 bg-navy-950/70 px-2.5 py-1 text-[11px] font-medium text-slate-300 transition hover:border-emerald-500/50 hover:text-emerald-300 disabled:opacity-50"
           >
@@ -139,14 +141,19 @@ export function AskMatchPanel({
           type="text"
           value={question}
           maxLength={400}
+          disabled={isOffline}
           onChange={(e) => setQuestion(e.target.value)}
-          placeholder="Ask about score, run rate, top scorer, last over..."
+          placeholder={
+            isOffline
+              ? 'Ask the Match requires an internet connection.'
+              : 'Ask about score, run rate, top scorer, last over...'
+          }
           aria-label="Ask the match question"
-          className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-navy-950 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 transition focus:border-emerald-500 focus:outline-none"
+          className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-navy-950 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 transition focus:border-emerald-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
         />
         <button
           type="submit"
-          disabled={loading || !question.trim()}
+          disabled={isOffline || loading || !question.trim()}
           className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-bold text-navy-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {loading ? (

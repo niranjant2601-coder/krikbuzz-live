@@ -29,6 +29,8 @@ AI coding assistance was used during development (December 24, 2026) for:
   - Simulator `setInterval` tick-skipping replaced with drift-compensated `setTimeout`.
   - 120-delivery batch JSON truncation (`maxOutputTokens: 8192` with 42-char UUIDs) resolved via compact `"1".."120"` IDs + `maxOutputTokens: 16384`.
   - Pre-submission fixes (December 25, 2026): bounded initial ball loading (`?recent=120`) with streaming WS cursor replay, `AskMatchPanel` per-cycle reset and delayed-response rejection, `AuthModal` focus trap and restore, relative doc links, and Atlas M0 storage projection assessment.
+  - Bonus PWA Offline Scorecard (December 26, 2026): web app manifest, original SVG/PNG icons, build-versioned service worker (`client/sw.template.js` + Vite plugin with `{ ignoreVary: true }` fix for `Vary: Origin` CORS mismatch caught in Playwright), public-only IndexedDB scorecard cache, honest offline UI/disabled network actions, and `useAuth` offline-safe token handling.
+  - Supporting UX Enhancements (December 26, 2026): pure rule-based `client/src/lib/matchInsights.ts` (zero AI API calls) powering incremental **What You Missed** reconnect summaries, **Explain Score** + 10-term cricket glossary, **Smart Chase Assistant**, and **Recent Momentum** inside one compact collapsible **Match Insights** card.
 - Drafting and updating technical documentation (`README.md`, `ARCHITECTURE.md`, `INTERVIEW_PREPARATION.md`, `TEST_REPORT.md`, `REQUIREMENTS.md`, `AI_USAGE.md`).
 
 All code, scoring math, security boundaries, and reported metrics are based on actual files and test executions in this workspace so the developer can explain every line in the 20-minute technical AI walkthrough.

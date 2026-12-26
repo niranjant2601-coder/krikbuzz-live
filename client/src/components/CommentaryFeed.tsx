@@ -4,6 +4,7 @@ import type { DeliveryPayload } from '@krikbuzz/shared';
 interface CommentaryFeedProps {
   balls: DeliveryPayload[];
   loading: boolean;
+  isOffline?: boolean;
 }
 
 function getBadgeStyle(ball: DeliveryPayload): string {
@@ -14,13 +15,15 @@ function getBadgeStyle(ball: DeliveryPayload): string {
   return 'bg-navy-800 text-slate-300 border-slate-700';
 }
 
-export function CommentaryFeed({ balls, loading }: CommentaryFeedProps) {
+export function CommentaryFeed({ balls, loading, isOffline = false }: CommentaryFeedProps) {
   return (
     <div className="glass-card flex h-[480px] flex-col rounded-2xl overflow-hidden">
       <div className="flex items-center justify-between border-b border-slate-800/80 px-4 py-3 sm:px-5">
         <div className="flex items-center gap-2">
           <Sparkles className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-          <h2 className="text-sm font-bold text-white">Ball-by-Ball Commentary</h2>
+          <h2 className="text-sm font-bold text-white">
+            {isOffline ? 'Saved Commentary (Offline)' : 'Ball-by-Ball Commentary'}
+          </h2>
         </div>
         <span className="text-[11px] font-medium text-slate-400">
           {balls.length} deliveries

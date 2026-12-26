@@ -15,13 +15,15 @@ interface PredictionsPanelProps {
   match: MatchSummary | null;
   leaderboard: LeaderboardEntry[];
   onOpenAuth: () => void;
+  isOffline?: boolean;
 }
 
 export function PredictionsPanel({
   matchId,
   match,
   leaderboard,
-  onOpenAuth
+  onOpenAuth,
+  isOffline = false
 }: PredictionsPanelProps) {
   const { user } = useAuth();
   const [myPredictions, setMyPredictions] = useState<PredictionRecord[]>([]);
@@ -69,6 +71,7 @@ export function PredictionsPanel({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isOffline) return;
     if (!user) {
       onOpenAuth();
       return;
@@ -145,7 +148,7 @@ export function PredictionsPanel({
                     type="button"
                     role="radio"
                     aria-checked={active}
-                    disabled={Boolean(existingForTarget)}
+                    disabled={isOffline || Boolean(existingForTarget)}
                     onClick={() => setSelectedBucket(bucket)}
                     className={`rounded-xl border px-3 py-3 text-center text-sm font-extrabold transition tabular-nums ${
                       active
@@ -170,14 +173,16 @@ export function PredictionsPanel({
             ) : (
               <button
                 type="submit"
-                disabled={submitting}
-                className="w-full rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-navy-950 transition hover:bg-emerald-400 disabled:opacity-60"
+                disabled={isOffline || submitting}
+                className="w-full rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-navy-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {user
-                  ? submitting
-                    ? 'Submitting...'
-                    : `Lock in ${selectedBucket} runs`
-                  : 'Sign in to predict'}
+                {isOffline
+                  ? 'Offline — predictions disabled'
+                  : user
+                    ? submitting
+                      ? 'Submitting...'
+                      : `Lock in ${selectedBucket} runs`
+                    : 'Sign in to predict'}
               </button>
             )}
 

@@ -8,9 +8,10 @@ interface FanChatPanelProps {
   matchId: string;
   messages: ChatMessagePayload[];
   onOpenAuth: () => void;
+  isOffline?: boolean;
 }
 
-export function FanChatPanel({ matchId, messages, onOpenAuth }: FanChatPanelProps) {
+export function FanChatPanel({ matchId, messages, onOpenAuth, isOffline = false }: FanChatPanelProps) {
   const { user } = useAuth();
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
@@ -23,6 +24,7 @@ export function FanChatPanel({ matchId, messages, onOpenAuth }: FanChatPanelProp
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isOffline) return;
     if (!user) {
       onOpenAuth();
       return;
@@ -131,14 +133,21 @@ export function FanChatPanel({ matchId, messages, onOpenAuth }: FanChatPanelProp
             type="text"
             value={text}
             maxLength={300}
+            disabled={isOffline}
             onChange={(e) => setText(e.target.value)}
-            placeholder={user ? 'Cheer your team...' : 'Sign in to join fan chat...'}
+            placeholder={
+              isOffline
+                ? 'Fan chat is unavailable while offline.'
+                : user
+                  ? 'Cheer your team...'
+                  : 'Sign in to join fan chat...'
+            }
             aria-label="Chat message"
-            className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-navy-900 px-3 py-2 text-xs text-white placeholder-slate-500 transition focus:border-emerald-500 focus:outline-none"
+            className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-navy-900 px-3 py-2 text-xs text-white placeholder-slate-500 transition focus:border-emerald-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
           />
           <button
             type="submit"
-            disabled={sending || (Boolean(user) && !text.trim())}
+            disabled={isOffline || sending || (Boolean(user) && !text.trim())}
             aria-label="Send message"
             className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500 text-navy-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -146,7 +155,9 @@ export function FanChatPanel({ matchId, messages, onOpenAuth }: FanChatPanelProp
           </button>
         </form>
         <p className="mt-1.5 text-[10px] text-slate-500">
-          Limit: 5 messages / 10s · {text.length}/300 chars
+          {isOffline
+            ? 'Offline — reconnect to send moderated fan chat messages.'
+            : `Limit: 5 messages / 10s · ${text.length}/300 chars`}
         </p>
       </div>
     </section>

@@ -1,10 +1,13 @@
 import { useState } from 'react';
-import { AlertCircle, Bot, MessageSquare, RefreshCw, Sparkles, Target } from 'lucide-react';
+import { AlertCircle, Bot, MessageSquare, RefreshCw, Sparkles, Target, WifiOff } from 'lucide-react';
 import { useAuth } from './hooks/useAuth.js';
 import { useMatchSocket } from './hooks/useMatchSocket.js';
+import { usePwa } from './hooks/usePwa.js';
 import { Navbar } from './components/Navbar.js';
 import { AuthModal } from './components/AuthModal.js';
 import { ScoreboardCard } from './components/ScoreboardCard.js';
+import { MatchInsights } from './components/MatchInsights.js';
+import { WhatYouMissedBanner } from './components/WhatYouMissedBanner.js';
 import { CommentaryFeed } from './components/CommentaryFeed.js';
 import { PredictionsPanel } from './components/PredictionsPanel.js';
 import { FanChatPanel } from './components/FanChatPanel.js';
@@ -16,6 +19,7 @@ const DEMO_MATCH_ID = 'demo';
 
 export default function App() {
   const { user, logout } = useAuth();
+  const { canInstall, installApp } = usePwa();
   const {
     match,
     balls,
@@ -23,12 +27,28 @@ export default function App() {
     leaderboard,
     connectionStatus,
     lastSeq,
-    replayedCount,
     initialLoading,
     error,
     reconnectAttempt,
+    isOffline,
+    isUsingCachedData,
+    lastSavedAt,
+    missedSummary,
+    dismissMissedSummary,
     retryNow
   } = useMatchSocket(DEMO_MATCH_ID);
+
+  const offlineMode = isOffline || isUsingCachedData;
+  const formattedLastSaved = lastSavedAt
+    ? new Date(lastSavedAt).toLocaleString([], {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+      })
+    : null;
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('live');
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -54,14 +74,50 @@ export default function App() {
         connectionStatus={connectionStatus}
         lastSeq={lastSeq}
         reconnectAttempt={reconnectAttempt}
+        canInstall={canInstall}
+        onInstall={() => void installApp()}
         onOpenAuth={openAuth}
         onLogout={logout}
         onRetryConnection={retryNow}
       />
 
       <main id="main-content" className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 sm:px-6 space-y-5">
+        {/* Offline cached scorecard notice */}
+        {offlineMode && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-100"
+          >
+            <div className="flex items-start gap-2">
+              <WifiOff className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
+              <div className="space-y-0.5">
+                <p className="font-semibold">
+                  {match
+                    ? "You're offline. Showing the last saved scorecard."
+                    : "You're offline. No saved scorecard is available yet."}
+                </p>
+                {match && (
+                  <p className="text-[11px] text-amber-200/80 tabular-nums">
+                    {formattedLastSaved ? `Last updated: ${formattedLastSaved}` : 'Saved locally'} · Match cycle: {match.matchCycleId}
+                  </p>
+                )}
+              </div>
+            </div>
+            {!isOffline && (
+              <button
+                type="button"
+                onClick={retryNow}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500/20 px-3 py-1.5 font-semibold text-amber-100 transition hover:bg-amber-500/30"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                Retry sync
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Error banner with retry */}
-        {error && (
+        {error && !offlineMode && (
           <div
             role="alert"
             className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200"
@@ -81,22 +137,25 @@ export default function App() {
           </div>
         )}
 
-        {/* Reconnect replay confirmation */}
-        {replayedCount > 0 && connectionStatus === 'connected' && (
-          <div
-            role="status"
-            className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-200"
-          >
-            Synced cleanly after reconnect — recovered <strong>{replayedCount}</strong> missed{' '}
-            {replayedCount === 1 ? 'delivery' : 'deliveries'} in sequence order.
-          </div>
+        {/* What You Missed — cricket summary after genuine reconnect */}
+        {!offlineMode && missedSummary && (
+          <WhatYouMissedBanner summary={missedSummary} onDismiss={dismissMissedSummary} />
         )}
 
         {/* Admin controls (visible only to authenticated admins) */}
-        {user?.role === 'admin' && <AdminControlsBar matchId={DEMO_MATCH_ID} />}
+        {user?.role === 'admin' && <AdminControlsBar matchId={DEMO_MATCH_ID} isOffline={offlineMode} />}
 
-        {/* Prominent live scoreboard */}
-        <ScoreboardCard match={match} recentBalls={balls} loading={initialLoading} />
+        {/* Prominent live / saved offline scoreboard */}
+        <ScoreboardCard
+          match={match}
+          recentBalls={balls}
+          loading={initialLoading}
+          isOffline={offlineMode}
+          lastSavedAt={lastSavedAt}
+        />
+
+        {/* Compact collapsible Match Insights (Explain Score · Chase · Momentum, zero AI) */}
+        <MatchInsights match={match} balls={balls} isOffline={offlineMode} />
 
         {/* Section tabs (mobile-first, accessible) */}
         <div
@@ -135,8 +194,13 @@ export default function App() {
         {/* Tab panels — AskMatchPanel stays mounted (hidden via CSS) so tab switches never wipe Q&A history */}
         {activeTab === 'live' && (
           <div className="grid gap-4 lg:grid-cols-[1.25fr_1fr]" role="tabpanel" aria-label="Commentary and Fan Chat">
-            <CommentaryFeed balls={balls} loading={initialLoading} />
-            <FanChatPanel matchId={DEMO_MATCH_ID} messages={chatMessages} onOpenAuth={() => openAuth('login')} />
+            <CommentaryFeed balls={balls} loading={initialLoading} isOffline={offlineMode} />
+            <FanChatPanel
+              matchId={DEMO_MATCH_ID}
+              messages={chatMessages}
+              onOpenAuth={() => openAuth('login')}
+              isOffline={offlineMode}
+            />
           </div>
         )}
 
@@ -147,6 +211,7 @@ export default function App() {
               match={match}
               leaderboard={leaderboard}
               onOpenAuth={() => openAuth('login')}
+              isOffline={offlineMode}
             />
           </div>
         )}
@@ -159,6 +224,7 @@ export default function App() {
           <AskMatchPanel
             matchId={DEMO_MATCH_ID}
             matchCycleId={match?.matchCycleId ?? null}
+            isOffline={offlineMode}
             currentSnapshotLabel={
               match
                 ? (() => {
@@ -189,6 +255,7 @@ export default function App() {
         isOpen={authModalOpen}
         initialMode={authMode}
         onClose={() => setAuthModalOpen(false)}
+        isOffline={offlineMode}
       />
     </div>
   );

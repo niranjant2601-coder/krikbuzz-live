@@ -6,9 +6,10 @@ interface AuthModalProps {
   isOpen: boolean;
   initialMode: 'login' | 'signup';
   onClose: () => void;
+  isOffline?: boolean;
 }
 
-export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
+export function AuthModal({ isOpen, initialMode, onClose, isOffline = false }: AuthModalProps) {
   const { login, signup } = useAuth();
   const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
   const [name, setName] = useState('');
@@ -67,6 +68,10 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isOffline) {
+      setError('Sign in and registration require an internet connection.');
+      return;
+    }
     setError(null);
     setSubmitting(true);
     try {
@@ -216,9 +221,19 @@ export function AuthModal({ isOpen, initialMode, onClose }: AuthModalProps) {
             </div>
           )}
 
+          {isOffline && (
+            <div
+              role="status"
+              className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
+              <span>Sign in and registration require an internet connection.</span>
+            </div>
+          )}
+
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || isOffline}
             className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-navy-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}

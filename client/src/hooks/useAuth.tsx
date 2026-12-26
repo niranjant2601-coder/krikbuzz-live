@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { PublicUser } from '@krikbuzz/shared';
-import { api, getStoredToken, setStoredToken } from '../lib/api.js';
+import { api, ApiError, getStoredToken, setStoredToken } from '../lib/api.js';
 
 interface AuthContextValue {
   user: PublicUser | null;
@@ -20,30 +20,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    const stored = getStoredToken();
-    if (!stored) {
-      setLoading(false);
-      return;
-    }
-
-    api
-      .me()
-      .then((res) => {
-        if (active) setUser(res.user);
-      })
-      .catch(() => {
-        if (active) {
-          setStoredToken(null);
-          setToken(null);
-          setUser(null);
-        }
-      })
-      .finally(() => {
+    const verifySession = () => {
+      const stored = getStoredToken();
+      if (!stored) {
         if (active) setLoading(false);
-      });
+        return;
+      }
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        if (active) setLoading(false);
+        return;
+      }
+
+      api
+        .me()
+        .then((res) => {
+          if (active) setUser(res.user);
+        })
+        .catch((err) => {
+          // Clear token only on genuine auth rejection — never wipe session due to being offline
+          if (active && err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+            setStoredToken(null);
+            setToken(null);
+            setUser(null);
+          }
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    };
+
+    verifySession();
+    window.addEventListener('online', verifySession);
 
     return () => {
       active = false;
+      window.removeEventListener('online', verifySession);
     };
   }, []);
 

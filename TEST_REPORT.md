@@ -479,3 +479,60 @@ Projected growth at **24/7 continuous play (`34,560` balls/day, incl. ~`360 B`/d
 - Note: Render `free` sleep slows real growth below `34,560`/day unless an external keep-alive monitor runs 24/7.
 
 *Note on `m7-browser.spec.ts`:* Existing Playwright responsive suite (`tests/e2e/m7-browser.spec.ts`, 4/4 passed previously across 7 viewports) was not re-run in this pass to avoid mutating the live/Atlas environment; `m7-flows.spec.ts` covers the modified `AskMatchPanel` and `AuthModal` behavior against an isolated ephemeral server.
+
+---
+
+## 18. Bonus Feature — PWA with Offline Scorecard (December 26, 2026)
+
+Implemented **only** the single approved bonus feature (installable PWA + offline public scorecard) on top of commit `4ec9b0c`, with zero backend API contract changes, zero new npm dependencies, zero live Gemini quota usage, and zero commits/pushes/deploys.
+
+### Real Defect Caught & Fixed During Offline Testing
+- **Root cause (`Vary: Origin` CORS mismatch in SW cache):** Testing offline reload against the real Express server (`helmet()` + `cors()`) initially returned `net::ERR_FAILED` for `/assets/index-*.js` and `/assets/index-*.css` (blank white screen). Install-time precaching fetched those assets without an `Origin` header, whereas `<script type="module" crossorigin>` and `<link rel="stylesheet" crossorigin>` sent `Origin`; `Vary: Origin` caused `caches.match(request)` to miss.
+- **Fix:** Added `{ ignoreVary: true }` to `caches.match(...)` lookups in `client/sw.template.js` (strictly limited to same-origin `GET` static shell files; `/api/*`, `/ws`, `POST`, and `Authorization` requests remain bypassed).
+
+### Production Build & Automated Test Evidence (Zero Live Gemini Quota)
+| Check | Command | Result |
+|---|---|---|
+| TypeScript check | `npm run typecheck` | Exit `0` |
+| ESLint | `npm run lint` | Exit `0` (`0` errors, `0` warnings) |
+| Production build | `npm run build` | Exit `0` (`index.html` 1.48 kB, CSS 25.60 kB, JS 273.61 kB, `dist/sw.js` generated with `CACHE_VERSION='29e440fb54a1'`) |
+| Full Vitest suite | `GEMINI_API_KEY="" GEMINI_COMMENTARY_ENABLED="false" npm test` | **`13/13` files, `55/55` tests passed** (`40.67s`; 50-client WS load test avg `13.7 ms`, P95 `25 ms`, max `26 ms`, `0` missing/dup/ooo) |
+| Existing M7 Playwright E2E | `npx playwright test tests/e2e/m7-flows.spec.ts` | **`5/5` passed** (`12.7s`) |
+| **New PWA Offline Playwright E2E** | `npx playwright test tests/e2e/pwa-offline.spec.ts` | **`5/5` passed** (`11.4s`) |
+
+### What `tests/e2e/pwa-offline.spec.ts` Verified (Against Real `client/dist/` + Express + `ws` + `MongoMemoryServer`)
+1. Manifest (`name: "Krikbuzz Live"`, `short_name: "Krikbuzz"`, `display: "standalone"`, `theme_color`/`background_color: "#050b18"`), all SVG/PNG icons (`200`), and generated `sw.js` (`Cache-Control: no-cache, no-store, must-revalidate`, content-hashed version, `/assets/` precached).
+2. Online visit caches **only** static shell assets (zero `/api/*`, zero `/ws`) and stores **only** whitelisted public scorecard fields in IndexedDB (`krikbuzz-offline`/`scorecards`/`demo` — zero JWT token, password, email, predictions, or chat).
+3. Offline `page.reload()` renders `"You're offline. Showing the last saved scorecard."`, `Saved (Offline)` badge (never `Live`), team name, `5/1 (0.2 ov)`, `CRR`, batters, bowler, recent deliveries, `Last updated`, and `matchCycleId`; disables Chat, Predictions, and Ask the Match; passes desktop (`1366×768`) and mobile (`375×667`) zero-overflow checks; preserves user auth session when returning online.
+4. Offline visit with cleared IndexedDB displays `"You're offline. No saved scorecard is available yet."` and disables `AuthModal` submit with an honest internet-required notice.
+5. Match cycle rotation while offline (Cycle 1 → Cycle 2, balls `#3..#6`) syncs cleanly on reconnect to Cycle 2 `Seq #6` with `0` duplicates and clears the offline banner only after sync completes.
+6. Real HTTP v2 service worker update (`CACHE_VERSION = 'v2deploy999'`) activates and purges the obsolete `krikbuzz-shell-staleold0000` cache cleanly.
+
+---
+
+## 19. Supporting Product Enhancements Verification (December 26, 2026)
+
+Implemented strictly on top of the uncommitted Offline PWA Scorecard changes (zero resets, zero backend contract changes, zero Gemini quota, zero new dependencies, zero commits/pushes/deploys):
+
+1. **What You Missed** (`client/src/lib/matchInsights.ts`, `client/src/components/WhatYouMissedBanner.tsx`, `client/src/hooks/useMatchSocket.ts`)
+2. **Match Insights — Explain Score + 10-Term Glossary** (`client/src/components/MatchInsights.tsx`)
+3. **Match Insights — Smart Chase Assistant** (legal-ball math + transparent pressure rules)
+4. **Match Insights — Recent Momentum** (latest two completed 6-legal-ball overs, extras included)
+
+### Bundle Size Comparison (Client Production Build)
+| Asset | Before (PWA only) | After (+4 Enhancements) | Delta |
+|---|---:|---:|---:|
+| `dist/index.html` | `1.48 kB` (`0.70 kB` gzip) | `1.48 kB` (`0.70 kB` gzip) | `0 B` |
+| `dist/assets/index-*.css` | `25.60 kB` (`5.46 kB` gzip) | `26.51 kB` (`5.59 kB` gzip) | `+0.91 kB` (`+0.13 kB` gzip) |
+| `dist/assets/index-*.js` | `273.61 kB` (`78.13 kB` gzip) | `294.33 kB` (`82.26 kB` gzip) | `+20.72 kB` (`+4.13 kB` gzip) |
+
+### Final Automated Test Results (After All Code Changes, Zero Live Gemini Quota)
+| Check | Command | Result |
+|---|---|---|
+| TypeScript check | `npm run typecheck` | Exit `0` |
+| ESLint | `npm run lint` | Exit `0` (`0` errors, `0` warnings) |
+| Production build | `npm run build` | Exit `0` |
+| Full Vitest suite (incl. 50-client WS load test) | `GEMINI_API_KEY="" GEMINI_COMMENTARY_ENABLED="false" npm test` | **`14/14` files, `70/70` tests passed** (`35.00s`; `matchInsights.test.ts` `15/15`, WS load test `avg=10.8 ms, p95=14 ms, max=15 ms, 0 missing/dup/ooo`) |
+| M7 Playwright E2E | `npx playwright test tests/e2e/m7-flows.spec.ts` | **`5/5` passed** (`15.2s`) |
+| Match Insights Playwright E2E | `npx playwright test tests/e2e/match-insights.spec.ts` | **`2/2` passed** (`8.5s`; desktop `1366×768` & mobile `375×667` zero overflow + screenshots inspected) |
+| PWA Offline Playwright E2E | `npx playwright test tests/e2e/pwa-offline.spec.ts` | **`5/5` passed** (`11.8s`; test #4 locator scoped to scoreboard after `WhatYouMissedBanner` also displayed `Cycle #2`) |

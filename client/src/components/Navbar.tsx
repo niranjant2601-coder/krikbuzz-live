@@ -1,4 +1,4 @@
-import { LogIn, LogOut, Radio, RefreshCw, Shield, User, Wifi, WifiOff } from 'lucide-react';
+import { Download, LogIn, LogOut, Radio, RefreshCw, Shield, User, Wifi, WifiOff } from 'lucide-react';
 import type { PublicUser } from '@krikbuzz/shared';
 import type { ConnectionStatus } from '../hooks/useMatchSocket.js';
 
@@ -7,6 +7,8 @@ interface NavbarProps {
   connectionStatus: ConnectionStatus;
   lastSeq: number;
   reconnectAttempt: number;
+  canInstall?: boolean;
+  onInstall?: () => void;
   onOpenAuth: (mode: 'login' | 'signup') => void;
   onLogout: () => void;
   onRetryConnection: () => void;
@@ -17,6 +19,8 @@ export function Navbar({
   connectionStatus,
   lastSeq,
   reconnectAttempt,
+  canInstall = false,
+  onInstall,
   onOpenAuth,
   onLogout,
   onRetryConnection
@@ -71,6 +75,18 @@ export function Navbar({
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3">
+          {canInstall && onInstall && (
+            <button
+              type="button"
+              onClick={onInstall}
+              className="hidden items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/20 sm:inline-flex"
+              aria-label="Install Krikbuzz Live app"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Install</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={connectionStatus === 'connected' ? undefined : onRetryConnection}

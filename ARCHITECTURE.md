@@ -208,3 +208,42 @@ Why this guarantees **zero missed balls** and **zero duplicates**:
    - We already call `JSON.stringify(msg)` once per broadcast instead of once per client. At 100k scale, also drop/close slow consumers whose `ws.bufferedAmount` exceeds a threshold.
 5. **Read-Through Cache for Ask the Match:**
    - Cache common questions ("current score", "top scorer") keyed by `(matchId, lastSeq)` in Redis for instant zero-LLM-cost responses.
+
+---
+
+## 8. Bonus Feature — Progressive Web App (PWA) & Offline Scorecard
+
+- **Manifest & Original Icons:** `client/public/manifest.webmanifest` (`name: "Krikbuzz Live"`, `short_name: "Krikbuzz"`, `display: "standalone"`, `theme_color`/`background_color: "#050b18"`) with original SVG + PNG icons (`192×192`, `512×512`, `512×512` maskable, `180×180` Apple touch icon).
+- **Build-Time Versioned Service Worker:** `client/sw.template.js` + Vite `pwaServiceWorkerPlugin` (`client/vite.config.ts`) inject a SHA-256 content-hashed `CACHE_VERSION` and the exact generated static asset list into `client/dist/sw.js`.
+  - **HTML navigations:** Network-First with offline fallback to cached `/index.html`.
+  - **Hashed `/assets/*`:** Cache-First with `{ ignoreVary: true }` (prevents `Vary: Origin` CORS mismatch between install precache and `<script type="module" crossorigin>`).
+  - **Strict bypass rules:** Never intercepts or caches non-`GET` requests, cross-origin requests, `/api/*`, `/ws`, `/sw.js`, or requests with `Authorization` headers.
+  - **Safe upgrades:** Old `krikbuzz-shell-*` caches are purged on `activate`, `sw.js` is served with `Cache-Control: no-cache, no-store, must-revalidate`, and `usePwa` triggers `registration.update()` when returning online.
+- **Public-Only IndexedDB Store (`client/src/lib/offlineStore.ts`):** Database `krikbuzz-offline` (v1), object store `scorecards` keyed by `matchId`. Explicitly whitelists public `MatchSummary` and up to `18` recent public `DeliveryPayload` items (with `matchCycleId`, `lastSeq`, and `savedAt`). Never stores tokens, passwords, emails, predictions, chat messages, admin data, or API keys.
+- **Honest Offline UX & Sync Recovery:**
+  - Offline mode displays `"You're offline. Showing the last saved scorecard."` (or a clear empty-offline message if no snapshot exists yet), replaces `Live` with `Saved (Offline)`, shows `matchCycleId` and `Last updated`, and disables Chat, Predictions, Ask the Match, Admin controls, and Auth submit.
+  - On reconnect, `useMatchSocket` reconnects via the existing WS hub with `since = lastSeqRef.current`, recovers missed balls (including across match cycle changes) with zero duplicates, refreshes REST state, updates IndexedDB, and removes the offline banner only after sync succeeds.
+  - `useAuth` clears stored JWTs only on `401`/`403` auth errors (never on offline network failures).
+
+---
+
+## 9. Supporting Product Enhancements — `What You Missed` & `Match Insights`
+
+All four enhancements live strictly on the frontend in pure TypeScript (`client/src/lib/matchInsights.ts`) with **zero** backend API changes, **zero** extra WebSocket connections, **zero** new DB collections/writes, **zero** Gemini API calls, and **zero** new npm dependencies:
+
+1. **Incremental `What You Missed` Recovery Algorithm:**
+   - Captures a `RecoveryBaseline` only after the client has already synced once (online REST load, WS snapshot, or offline IndexedDB snapshot) — never on a first-ever visit.
+   - Uses a contiguous `lastSeqSeen` high watermark plus a bounded `recentSeqs` array (max `128`) and bounded `highlights` list (max `5`) so even **800+ missed deliveries** are summarized in O(1) memory while the displayed `balls` list stays capped at `120`.
+   - Resets segment counters immediately on `matchCycleId` or `innings` transitions so Cycle 1 / Innings 1 stats are **never** mixed into or compared against Cycle 2 / Innings 2.
+   - Marks `partial: true` if a sequence gap occurs; never shows a banner if `0` deliveries were missed; uses polite `role="status"` so active login/signup forms are never interrupted.
+2. **Cricket in Simple Words (`buildScoreExplanation` + `CRICKET_GLOSSARY`):**
+   - Deterministic plain-English templates covering 1st innings, 2nd innings, zero legal balls, completed, all-out, tied matches, and saved offline scorecards (`"In the last saved scorecard, ..."`).
+   - Expandable 10-term glossary (`Runs`, `Wickets`, `Overs`, `CRR`, `RRR`, `Target`, `Strike rate`, `Economy`, `Wide`, `No-ball`). Explicitly labeled rule-based (no AI).
+3. **Smart Chase Assistant (`buildChaseSummary`):**
+   - Runs strictly during Innings 2 using exact integer `legalBalls` (never decimal cricket notation like `3.5`).
+   - Reuses `calculateRequiredRunRate` and `calculateRunRate` from `@krikbuzz/shared`.
+   - Compares RRR against CRR only once `legalBallsBowled >= 6` (1 full over). Labels: `On pace` (`RRR <= CRR && RRR < 11`), `Needs to accelerate` (`0 < RRR - CRR <= 3 && RRR < 11`), `High scoring pressure` (`RRR >= 11 || RRR - CRR > 3`), `Target reached`, or `Chase ended`. Early innings (`< 6` balls) uses RRR thresholds only (`< 8`, `8–10.99`, `11+`). Never invents win probabilities.
+4. **Match Momentum (`buildMomentumSummary`):**
+   - Groups already-loaded `balls` strictly matching active `matchCycleId` and `innings` (deduped by `seq`; zero extra fetches).
+   - Counts only genuinely completed overs (`legalBalls === 6`), summing `totalRuns` (including extras), wickets, fours, and sixes, and compares the latest two completed overs. Handles `0` and `1` completed overs honestly.
+   - Performance impact: `+20.72 kB` raw (`+4.13 kB` gzip) JS and `+0.91 kB` raw (`+0.13 kB` gzip) CSS.
