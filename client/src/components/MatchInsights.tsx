@@ -5,7 +5,8 @@ import {
   CRICKET_GLOSSARY,
   buildChaseSummary,
   buildMomentumSummary,
-  buildScoreExplanation
+  buildScoreExplanation,
+  pluralize
 } from '../lib/matchInsights.js';
 
 interface MatchInsightsProps {
@@ -150,7 +151,9 @@ export function MatchInsights({ match, balls, isOffline = false }: MatchInsights
             {momentum.previousOver && (
               <p className="text-[11px] text-slate-400 tabular-nums">
                 Previous completed over (Ov {momentum.previousOver.overNumber}):{' '}
-                <strong className="text-slate-200">{momentum.previousOver.runs} runs</strong>
+                <strong className="text-slate-200">
+                  {momentum.previousOver.runs} {pluralize(momentum.previousOver.runs, 'run')}
+                </strong>
               </p>
             )}
             {momentum.latestOver && (

@@ -287,9 +287,21 @@ describe('Match Insights — Cricket in Simple Words', () => {
     expect(lines.join(' ')).toContain('average of 2.00 runs per ball');
   });
 
-  it('handles completed, all-out, and tied matches cleanly', () => {
+  it('handles completed, all-out, tied matches, batting phrasing, and singular/plural grammar cleanly', () => {
     const tied = buildScoreExplanation(makeMatch({ status: 'completed', resultText: 'Match tied!' }));
-    expect(tied.join(' ')).toContain('tied');
+    expect(tied[0]).toBe('The match finished tied. Match tied!.');
+
+    const endedOffline = buildScoreExplanation(
+      makeMatch({ status: 'completed', resultText: 'Bengaluru Pace won by 1 run' }),
+      true
+    );
+    expect(endedOffline[0]).toBe('In the last saved scorecard, the match has ended: Bengaluru Pace won by 1 run.');
+
+    const endedOnline = buildScoreExplanation(
+      makeMatch({ status: 'completed', resultText: 'Bengaluru Pace won by 1 run' }),
+      false
+    );
+    expect(endedOnline[0]).toBe('The match has ended: Bengaluru Pace won by 1 run.');
 
     const allOut = buildScoreExplanation(
       makeMatch({
@@ -299,6 +311,33 @@ describe('Match Insights — Cricket in Simple Words', () => {
       })
     );
     expect(allOut.join(' ')).toContain('all out');
+
+    const singleBall = buildScoreExplanation(
+      makeMatch({
+        currentInnings: 2,
+        target: 41,
+        innings: [
+          makeInnings({ runs: 40, isCompleted: true }),
+          makeInnings({ inningsNumber: 2, runs: 40, wickets: 1, legalBalls: 1, overs: '0.1', runRate: 240 })
+        ]
+      })
+    ).join(' ');
+    expect(singleBall).toContain('They have faced 0.1 overs (1 legal ball)');
+    expect(singleBall).not.toContain('They have bowled');
+    expect(singleBall).not.toContain('1 legal balls');
+
+    const needOne = buildScoreExplanation(
+      makeMatch({
+        currentInnings: 2,
+        target: 41,
+        innings: [
+          makeInnings({ runs: 40, isCompleted: true }),
+          makeInnings({ inningsNumber: 2, runs: 40, wickets: 1, legalBalls: 29, overs: '4.5', runRate: 8.28 })
+        ]
+      })
+    ).join(' ');
+    expect(needOne).toContain('They need 1 more run from 1 legal ball to reach 41.');
+    expect(needOne).toContain('That is an average of 1.00 run per ball.');
   });
 });
 

@@ -317,6 +317,28 @@ describe('Batch Pre-Generation & Quota-Efficient AI Commentary', () => {
       const persisted = await getPersistentBatchQuotaStatus();
       expect(persisted.persistedInMongo).toBe(true);
       expect(persisted.dailyCallsUsed).toBe(2);
+      expect(persisted.lastBatchError).toContain('503 transient failure');
+
+      // Recovery: next batch succeeds with genuine Gemini commentary -> clears lastBatchError in memory AND MongoDB
+      setTestBatchAdapter({
+        generateBatch: async ({ prompt }) => {
+          const arr = JSON.parse(prompt.replace('Deliveries: ', ''));
+          return {
+            rawText: JSON.stringify(
+              arr.map((d: any) => ({ id: d.id, commentary: `${d.bowler} bowls to ${d.striker}, score ${d.score}.` }))
+            ),
+            finishReason: 'STOP'
+          };
+        }
+      });
+
+      const recovered = await generateBatchCommentary(sample);
+      expect(recovered.geminiSuccessCount).toBe(1);
+      expect(recovered.fallbackCount).toBe(0);
+
+      const afterRecovery = await getPersistentBatchQuotaStatus();
+      expect(afterRecovery.lastBatchError).toBeNull();
+      expect(getBatchQuotaStatus().lastBatchError).toBeNull();
     } finally {
       if (prevRetries === undefined) delete process.env.GEMINI_MAX_RETRIES;
       else process.env.GEMINI_MAX_RETRIES = prevRetries;

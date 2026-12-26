@@ -195,6 +195,7 @@ export class MatchWebSocketHub {
           if (ballMsg.seq > client.lastSentSeq) {
             this.safeSend(client.ws, ballMsg);
             client.lastSentSeq = ballMsg.seq;
+            replayedCount += 1;
           }
         }
       }

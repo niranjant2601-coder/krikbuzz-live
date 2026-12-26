@@ -279,24 +279,34 @@ export const CRICKET_GLOSSARY: readonly CricketTermDefinition[] = [
   { term: 'No-ball', meaning: 'Illegal delivery (e.g. overstepping). Adds 1 extra run plus any bat runs and must be bowled again.' }
 ] as const;
 
+export function pluralize(count: number, singular: string, plural = `${singular}s`): string {
+  return count === 1 ? singular : plural;
+}
+
 export function buildScoreExplanation(match: MatchSummary, isOffline = false): string[] {
   const activeInn = match.currentInnings === 2 && match.innings[1] ? match.innings[1] : match.innings[0];
   const team = activeInn.battingTeam.name;
   const totalLegalBalls = match.oversPerInnings * 6;
   const ballsLeft = Math.max(0, totalLegalBalls - activeInn.legalBalls);
-  const runWord = activeInn.runs === 1 ? 'run' : 'runs';
-  const wktWord = activeInn.wickets === 1 ? 'wicket' : 'wickets';
-  const prefix = isOffline ? 'In the last saved scorecard, ' : '';
+  const runWord = pluralize(activeInn.runs, 'run');
+  const wktWord = pluralize(activeInn.wickets, 'wicket');
+  const lead = (onlineText: string, offlineText: string) =>
+    isOffline ? `In the last saved scorecard, ${offlineText}` : onlineText;
 
   const lines: string[] = [];
 
   if (match.status === 'completed') {
     if (match.resultText && /tie|tied/i.test(match.resultText)) {
-      lines.push(`${prefix}the match finished tied. ${match.resultText}.`);
+      lines.push(lead(`The match finished tied. ${match.resultText}.`, `the match finished tied. ${match.resultText}.`));
     } else if (match.resultText) {
-      lines.push(`${prefix}the match has ended: ${match.resultText}.`);
+      lines.push(lead(`The match has ended: ${match.resultText}.`, `the match has ended: ${match.resultText}.`));
     } else {
-      lines.push(`${prefix}the match has ended with ${team} on ${activeInn.runs}/${activeInn.wickets}.`);
+      lines.push(
+        lead(
+          `The match has ended with ${team} on ${activeInn.runs}/${activeInn.wickets}.`,
+          `the match has ended with ${team} on ${activeInn.runs}/${activeInn.wickets}.`
+        )
+      );
     }
     if (activeInn.wickets >= 10) {
       lines.push(`${team} lost all 10 wickets (all out) in ${activeInn.overs} overs.`);
@@ -304,12 +314,19 @@ export function buildScoreExplanation(match: MatchSummary, isOffline = false): s
     return lines;
   }
 
-  lines.push(`${prefix}${team} has scored ${activeInn.runs} ${runWord} and lost ${activeInn.wickets} ${wktWord}.`);
+  lines.push(
+    lead(
+      `${team} has scored ${activeInn.runs} ${runWord} and lost ${activeInn.wickets} ${wktWord}.`,
+      `${team} has scored ${activeInn.runs} ${runWord} and lost ${activeInn.wickets} ${wktWord}.`
+    )
+  );
 
   if (activeInn.legalBalls === 0) {
     lines.push('No legal balls have been bowled in this innings yet, so run rate is not meaningful yet.');
   } else {
-    lines.push(`They have bowled ${activeInn.overs} overs (${activeInn.legalBalls} legal balls) at ${activeInn.runRate.toFixed(2)} runs per over.`);
+    lines.push(
+      `They have faced ${activeInn.overs} overs (${activeInn.legalBalls} legal ${pluralize(activeInn.legalBalls, 'ball')}) at ${activeInn.runRate.toFixed(2)} runs per over.`
+    );
   }
 
   if (match.currentInnings === 2 && match.target !== null) {
@@ -317,14 +334,17 @@ export function buildScoreExplanation(match: MatchSummary, isOffline = false): s
     if (needed === 0) {
       lines.push(`${team} has reached the target of ${match.target}.`);
     } else if (ballsLeft === 0) {
-      lines.push(`No legal balls remain; ${team} finished ${needed} ${needed === 1 ? 'run' : 'runs'} short of ${match.target}.`);
+      lines.push(`No legal balls remain; ${team} finished ${needed} ${pluralize(needed, 'run')} short of ${match.target}.`);
     } else {
       const avgPerBall = (needed / ballsLeft).toFixed(2);
-      lines.push(`They need ${needed} more ${needed === 1 ? 'run' : 'runs'} from ${ballsLeft} legal ${ballsLeft === 1 ? 'ball' : 'balls'} to reach ${match.target}.`);
-      lines.push(`That is an average of ${avgPerBall} runs per ball.`);
+      const avgUnit = Number(avgPerBall) === 1 ? 'run' : 'runs';
+      lines.push(
+        `They need ${needed} more ${pluralize(needed, 'run')} from ${ballsLeft} legal ${pluralize(ballsLeft, 'ball')} to reach ${match.target}.`
+      );
+      lines.push(`That is an average of ${avgPerBall} ${avgUnit} per ball.`);
     }
   } else {
-    lines.push(`First innings in progress with ${ballsLeft} legal ${ballsLeft === 1 ? 'ball' : 'balls'} left to set a target.`);
+    lines.push(`First innings in progress with ${ballsLeft} legal ${pluralize(ballsLeft, 'ball')} left to set a target.`);
   }
 
   return lines;

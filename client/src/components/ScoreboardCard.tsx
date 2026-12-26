@@ -1,5 +1,6 @@
 import { Activity, MapPin, ShieldAlert, Trophy, WifiOff } from 'lucide-react';
 import type { DeliveryPayload, MatchSummary } from '@krikbuzz/shared';
+import { pluralize } from '../lib/matchInsights.js';
 
 interface ScoreboardCardProps {
   match: MatchSummary | null;
@@ -225,19 +226,28 @@ export function ScoreboardCard({
                   </span>
                 </p>
               ) : match.currentInnings === 2 && match.target !== null ? (
-                <p className="font-medium text-amber-300">
-                  Target <span className="tabular-nums font-bold">{match.target}</span> · Need{' '}
-                  <span className="tabular-nums font-bold">{match.requiredRuns}</span> runs from{' '}
-                  <span className="tabular-nums font-bold">{match.ballsRemaining}</span> balls
-                </p>
+                (() => {
+                  const needed = match.requiredRuns ?? 0;
+                  const ballsLeft = match.ballsRemaining ?? 0;
+                  return (
+                    <p className="font-medium text-amber-300">
+                      Target <span className="tabular-nums font-bold">{match.target}</span> · Need{' '}
+                      <span className="tabular-nums font-bold">{needed}</span> {pluralize(needed, 'run')} from{' '}
+                      <span className="tabular-nums font-bold">{ballsLeft}</span> legal {pluralize(ballsLeft, 'ball')}
+                    </p>
+                  );
+                })()
               ) : (
-                <p className="text-slate-400">
-                  First innings in progress ·{' '}
-                  <span className="tabular-nums font-medium text-slate-200">
-                    {Math.max(0, match.oversPerInnings * 6 - activeInnings.legalBalls)}
-                  </span>{' '}
-                  legal balls remaining
-                </p>
+                (() => {
+                  const ballsLeft = Math.max(0, match.oversPerInnings * 6 - activeInnings.legalBalls);
+                  return (
+                    <p className="text-slate-400">
+                      First innings in progress ·{' '}
+                      <span className="tabular-nums font-medium text-slate-200">{ballsLeft}</span> legal{' '}
+                      {pluralize(ballsLeft, 'ball')} remaining
+                    </p>
+                  );
+                })()
               )}
             </div>
           </div>
@@ -257,7 +267,7 @@ export function ScoreboardCard({
                 <span
                   key={ball.seq}
                   role="listitem"
-                  title={`${ball.oversDisplay}: ${ball.bowler} to ${ball.striker} — ${ball.totalRuns} run(s)`}
+                  title={`${ball.oversDisplay}: ${ball.bowler} to ${ball.striker} — ${ball.totalRuns} ${pluralize(ball.totalRuns, 'run')}`}
                   className={`inline-flex h-8 min-w-[2rem] items-center justify-center rounded-full border px-2 text-xs font-extrabold shadow-sm animate-slide-in tabular-nums ${getBallPillClass(
                     ball
                   )}`}

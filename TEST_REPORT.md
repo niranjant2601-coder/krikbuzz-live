@@ -536,3 +536,35 @@ Implemented strictly on top of the uncommitted Offline PWA Scorecard changes (ze
 | M7 Playwright E2E | `npx playwright test tests/e2e/m7-flows.spec.ts` | **`5/5` passed** (`15.2s`) |
 | Match Insights Playwright E2E | `npx playwright test tests/e2e/match-insights.spec.ts` | **`2/2` passed** (`8.5s`; desktop `1366×768` & mobile `375×667` zero overflow + screenshots inspected) |
 | PWA Offline Playwright E2E | `npx playwright test tests/e2e/pwa-offline.spec.ts` | **`5/5` passed** (`11.8s`; test #4 locator scoped to scoreboard after `WhatYouMissedBanner` also displayed `Cycle #2`) |
+
+---
+
+## 20. Final Targeted Audit Corrections & Regression Results (December 26, 2026)
+
+Applied targeted fixes identified in the independent pre-submission audit on top of `0defcd8` (zero backend API contract changes, zero TTL/retention changes, zero new features, zero live Gemini quota, uncommitted):
+
+1. **Cricket terminology & grammar (`client/src/lib/matchInsights.ts`, `ScoreboardCard.tsx`, `MatchInsights.tsx`):**
+   - Added reusable `pluralize()` helper.
+   - Replaced `"They have bowled"` with `"They have faced"` when referring to the batting team.
+   - Fixed singular/plural forms (`1 legal ball remaining`, `Need 1 run from 1 legal ball`, `1.00 run per ball`, `Previous completed over (Ov X): 1 run`, tooltip `1 run` instead of `run(s)`).
+   - Capitalized online completed/tied/ended sentences (`"The match has ended:"`, `"The match finished tied."`), keeping lowercase phrasing after `"In the last saved scorecard, "` offline.
+2. **Stale `lastBatchError` clearing (`server/src/services/batchCommentary.service.ts`):**
+   - Clears `quotaState.lastBatchError = null` and persists `lastError: null` to `AiQuotaUsage` **only** when a batch returns `geminiSuccessCount > 0`.
+   - Synced `getPersistentBatchQuotaStatus()` to return `doc.lastError ?? null` so in-memory and MongoDB status always match.
+   - Verified `503` recovery path via mocked test: bounded retries (`maxRetries <= 2`), atomic quota accounting, honest fallback, subsequent success resumes genuine Gemini and clears `lastBatchError`.
+3. **WebSocket `replay_complete.replayedCount` (`server/src/ws/hub.ts`):**
+   - Incremented `replayedCount` inside the `ballBuffer` drain loop so `replay_complete.replayedCount` matches the exact number of deliveries sent before `replay_complete` (DB cursor + buffered live balls).
+4. **Documentation sync (`README.md`, `REQUIREMENTS.md`, `AI_USAGE.md`, `TEST_REPORT.md`):**
+   - Removed outdated `"pending user approval"` wording for PWA & Match Insights in `README.md`.
+   - Updated `REQUIREMENTS.md` (`SUB.2`: 4 commits across Dec 24, Dec 25, Dec 26; `OPT.B2` live read-only check noted).
+
+### Final Sequential Verification (Zero Live Gemini Quota)
+| Check | Result |
+|---|---|
+| `npm run typecheck` | Exit `0` |
+| `npm run lint` | Exit `0` (`0` errors, `0` warnings) |
+| `npm run build` | Exit `0` (`index.html` 1.48 kB, CSS 26.51 kB, JS 294.73 kB / 82.38 kB gzip) |
+| `npm test` (`GEMINI_API_KEY=""`, `GEMINI_COMMENTARY_ENABLED="false"`) | **`14/14` files, `70/70` tests passed** (`46.25s`; WS 50-client load test `avg=17.0 ms, p95=22 ms, max=23 ms, 0 missing/dup/ooo`) |
+| `npx playwright test tests/e2e/m7-flows.spec.ts` | **`5/5` passed** (`15.1s`) |
+| `npx playwright test tests/e2e/pwa-offline.spec.ts` | **`5/5` passed** (`12.8s`) |
+| `npx playwright test tests/e2e/match-insights.spec.ts` | **`2/2` passed** (`8.7s`) |

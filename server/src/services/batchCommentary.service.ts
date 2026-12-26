@@ -166,12 +166,14 @@ export async function getPersistentBatchQuotaStatus() {
       quotaState.dailyCallsUsed = doc.callsUsed;
       quotaState.totalBatchGeminiLines = Math.max(quotaState.totalBatchGeminiLines, doc.geminiLinesGenerated);
       quotaState.totalBatchFallbackLines = Math.max(quotaState.totalBatchFallbackLines, doc.fallbackLinesGenerated);
+      quotaState.lastBatchError = doc.lastError ?? null;
       return {
         ...sync,
         dailyCallsUsed: doc.callsUsed,
         dailyCallsRemaining: Math.max(0, sync.dailyBudget - doc.callsUsed),
         totalBatchGeminiLines: doc.geminiLinesGenerated,
         totalBatchFallbackLines: doc.fallbackLinesGenerated,
+        lastBatchError: doc.lastError ?? null,
         persistedInMongo: true
       };
     }
@@ -590,6 +592,10 @@ export async function generateBatchCommentary(
   quotaState.totalBatchGeminiLines += geminiSuccessCount;
   quotaState.totalBatchFallbackLines += fallbackCount;
   quotaState.lastBatchAt = new Date().toISOString();
+  // Clear previous transient error ONLY after a genuinely successful Gemini batch
+  if (geminiSuccessCount > 0) {
+    quotaState.lastBatchError = null;
+  }
   await persistBatchLineStats(geminiSuccessCount, fallbackCount, quotaState.lastBatchError);
 
   return {

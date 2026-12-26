@@ -99,6 +99,13 @@ describe('M3 – WebSocket Live Delivery, Replay & Heartbeats', () => {
       .map((m) => m.seq);
 
     expect(receivedSeqs).toEqual([3, 4, 5, 6, 7]);
+    const replayDone = reconnecting.messages.find((m) => m.type === 'replay_complete');
+    expect(replayDone).toBeDefined();
+    // Must include all deliveries sent before replay_complete (DB cursor replay + buffered live balls)
+    const ballsBeforeComplete = reconnecting.messages
+      .slice(0, reconnecting.messages.indexOf(replayDone))
+      .filter((m) => m.type === 'ball').length;
+    expect(replayDone.replayedCount).toBe(ballsBeforeComplete);
     reconnecting.ws.close();
   });
 
